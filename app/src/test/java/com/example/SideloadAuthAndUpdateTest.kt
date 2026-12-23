@@ -357,4 +357,74 @@ class SideloadAuthAndUpdateTest {
             server.stop()
         }
     }
+
+    @Test
+    fun gitHubApkInstaller_validatesApkHeaderAndBlocksUntrustedHost() = kotlinx.coroutines.runBlocking {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val validApk = java.io.File(context.cacheDir, "valid_test.apk").apply {
+            writeBytes(byteArrayOf('P'.code.toByte(), 'K'.code.toByte(), 0x03, 0x04, 0x14, 0x00))
+        }
+        val badApk = java.io.File(context.cacheDir, "bad_test.apk").apply {
+            writeText("<html>not an apk</html>")
+        }
+        try {
+            assertTrue(com.example.update.GitHubApkInstaller.isValidApkArchiveHeader(validApk))
+            assertFalse(com.example.update.GitHubApkInstaller.isValidApkArchiveHeader(badApk))
+
+            val untrustedRelease = GitHubReleaseInfo(
+                tagName = "v52.0",
+                releaseName = "StreamSync v52.0",
+                releaseNotes = "",
+                htmlUrl = "https://evil.example.com/release",
+                apkAssetUrl = "https://evil.example.com/fake.apk",
+                apkAssetName = "fake.apk",
+                apkSizeBytes = 1024L
+            )
+            val result = com.example.update.GitHubApkInstaller.downloadReleaseApk(
+                context = context,
+                release = untrustedRelease,
+                onProgress = { _, _ -> }
+            )
+            assertTrue(result.isFailure)
+        } finally {
+            validApk.delete()
+            badApk.delete()
+        }
+    }
+
+    @Test
+    fun gitHubUpdateDialog_rendersDownloadProgressAndPermissionPrompt() {
+        val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+        val dummyFile = java.io.File(context.cacheDir, "dummy.apk")
+        val release = GitHubReleaseInfo(
+            tagName = "v52.0",
+            releaseName = "StreamSync v52.0",
+            releaseNotes = "Direct in-app Fire TV installer.",
+            htmlUrl = "https://github.com/entrybees/streamsyncapk/releases/tag/v52.0",
+            apkAssetUrl = "https://github.com/entrybees/streamsyncapk/releases/download/v52.0/StreamSync-v52.0.apk",
+            apkAssetName = "StreamSync-v52.0.apk",
+            apkSizeBytes = 40_000_000L
+        )
+        var settingsOpened = false
+        var installClicked = false
+
+        composeRule.setContent {
+            StreamSyncTheme {
+                GitHubUpdateDialog(
+                    release = release,
+                    onOpenDownload = {},
+                    onDismiss = {},
+                    downloadState = com.example.update.ApkDownloadState.NeedsInstallPermission(release, dummyFile),
+                    onOpenInstallSettings = { settingsOpened = true },
+                    onInstallReadyApk = { installClicked = true }
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("github_update_permission_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("github_update_allow_unknown_apps_button").performClick()
+        assertTrue(settingsOpened)
+        composeRule.onNodeWithTag("github_update_install_now_button").performClick()
+        assertTrue(installClicked)
+    }
 }

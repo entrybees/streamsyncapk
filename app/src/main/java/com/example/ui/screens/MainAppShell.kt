@@ -407,6 +407,7 @@ fun MainAppShell(
 
     val gitHubUpdateController = remember { GitHubUpdateController() }
     val gitHubUpdateState by gitHubUpdateController.state.collectAsStateWithLifecycle()
+    val gitHubDownloadState by gitHubUpdateController.downloadState.collectAsStateWithLifecycle()
     val gitHubBannerDismissed by gitHubUpdateController.bannerDismissed.collectAsStateWithLifecycle()
     val showGitHubUpdateDialog by gitHubUpdateController.showDetailsDialog.collectAsStateWithLifecycle()
 
@@ -414,15 +415,12 @@ fun MainAppShell(
         gitHubUpdateController.checkOnStartup(this)
     }
 
-    val openGitHubReleaseDownload: (com.example.update.GitHubReleaseInfo) -> Unit = { release ->
-        val opened = gitHubUpdateController.openUpdate(appContextForUpdate, release)
-        if (!opened) {
-            shellScope.launch {
-                snackbarHostState.showSnackbar(
-                    "Open in your browser or Downloader app: ${release.preferredDownloadUrl}"
-                )
-            }
-        }
+    val startGitHubInAppUpdate: (com.example.update.GitHubReleaseInfo) -> Unit = { release ->
+        gitHubUpdateController.downloadAndInstall(
+            context = appContextForUpdate,
+            scope = shellScope,
+            release = release
+        )
     }
 
     val currentProfile = activeProfile
@@ -703,9 +701,10 @@ fun MainAppShell(
                         GitHubUpdateBanner(
                             state = gitHubUpdateState,
                             dismissed = gitHubBannerDismissed,
-                            onOpenDownload = openGitHubReleaseDownload,
+                            onOpenDownload = startGitHubInAppUpdate,
                             onShowDetails = { gitHubUpdateController.openDetailsDialog() },
-                            onDismiss = { gitHubUpdateController.dismissBanner() }
+                            onDismiss = { gitHubUpdateController.dismissBanner() },
+                            downloadState = gitHubDownloadState
                         )
                         if (hasPlayServicesForUpdates && updateController != null) {
                             AppUpdateBanner(
@@ -722,11 +721,27 @@ fun MainAppShell(
                     if (showGitHubUpdateDialog && availableGitHubRelease != null) {
                         GitHubUpdateDialog(
                             release = availableGitHubRelease,
-                            onOpenDownload = { release ->
-                                gitHubUpdateController.closeDetailsDialog()
-                                openGitHubReleaseDownload(release)
+                            onOpenDownload = startGitHubInAppUpdate,
+                            onDismiss = { gitHubUpdateController.closeDetailsDialog() },
+                            downloadState = gitHubDownloadState,
+                            onInstallReadyApk = { apkFile ->
+                                gitHubUpdateController.triggerInstallOrPermission(
+                                    context = appContextForUpdate,
+                                    release = availableGitHubRelease,
+                                    apkFile = apkFile
+                                )
                             },
-                            onDismiss = { gitHubUpdateController.closeDetailsDialog() }
+                            onOpenInstallSettings = {
+                                val opened = gitHubUpdateController.openInstallPermissionSettings(appContextForUpdate)
+                                if (!opened) {
+                                    shellScope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            "Open Fire TV Settings → My Fire TV → Developer Options → Install Unknown Apps → StreamSync ON."
+                                        )
+                                    }
+                                }
+                            },
+                            onCancelDownload = { gitHubUpdateController.cancelDownload() }
                         )
                     }
 
@@ -1063,7 +1078,7 @@ fun MainAppShell(
                                 },
                                 gitHubUpdateState = gitHubUpdateState,
                                 onCheckGitHubUpdates = { gitHubUpdateController.checkManually(shellScope) },
-                                onOpenGitHubUpdate = openGitHubReleaseDownload,
+                                onOpenGitHubUpdate = startGitHubInAppUpdate,
                                 onShowGitHubUpdateDialog = { gitHubUpdateController.openDetailsDialog() },
                                 isGooglePlayServicesAvailable = hasPlayServicesForUpdates,
                                 focusEntryNonce = contentFocusNonce,

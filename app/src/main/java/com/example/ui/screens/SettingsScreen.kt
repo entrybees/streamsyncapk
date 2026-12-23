@@ -1091,8 +1091,13 @@ private fun SettingsCategoryContent(
                                     "GitHub update repo not configured yet (UpdateConfig.GITHUB_UPDATE_REPO)."
                                 }
                             is GitHubUpdateUiState.Checking -> "Checking GitHub Releases for updates..."
-                            is GitHubUpdateUiState.UpToDate ->
-                                "You're up to date on v${gitHubUpdateState.currentVersionName}."
+                            is GitHubUpdateUiState.UpToDate -> {
+                                val remoteSuffix = gitHubUpdateState.latestRemoteTag
+                                    ?.takeIf { it.isNotBlank() }
+                                    ?.let { " (Latest on GitHub: $it)" }
+                                    .orEmpty()
+                                "You're up to date on v${gitHubUpdateState.currentVersionName}.$remoteSuffix"
+                            }
                             is GitHubUpdateUiState.UpdateAvailable -> {
                                 val sizeStr = GitHubUpdateChecker.formatFileSize(gitHubUpdateState.release.apkSizeBytes)
                                 buildString {

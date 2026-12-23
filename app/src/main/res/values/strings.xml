@@ -91,7 +91,7 @@
     <string name="auth_use_tv_keyboard">Type with TV Remote Instead</string>
     <string name="auth_back_to_qr">Back to Phone QR Code</string>
     <string name="auth_refresh_qr">Refresh QR Code</string>
-    <string name="github_update_open_button">Open Download / Update</string>
+    <string name="github_update_open_button">Download &amp; Install</string>
     <string name="github_update_check_button">Check for Updates</string>
     <string name="github_update_details_button">Release Notes</string>
     <string name="github_update_later_button">Later</string>

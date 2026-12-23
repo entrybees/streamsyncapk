@@ -44,7 +44,8 @@ sealed interface GitHubUpdateUiState {
     data object Checking : GitHubUpdateUiState
     data class UpToDate(
         val currentVersionName: String,
-        val currentVersionCode: Int
+        val currentVersionCode: Int,
+        val latestRemoteTag: String? = null
     ) : GitHubUpdateUiState
     data class UpdateAvailable(
         val release: GitHubReleaseInfo
@@ -104,7 +105,7 @@ class GitHubUpdateChecker(
                     if (!response.isSuccessful) {
                         return@withContext if (userInitiated) {
                             val msg = when (response.code) {
-                                404 -> "No published GitHub Releases found yet for $cleanRepo."
+                                404 -> "No public GitHub Release found for $cleanRepo. Make sure the repository is Public and has a published (non-draft, non-prerelease) release."
                                 403 -> "GitHub API rate limit reached. Try again in a few minutes."
                                 else -> "Update check failed (HTTP ${response.code})."
                             }
@@ -124,10 +125,20 @@ class GitHubUpdateChecker(
                         }
                     }
 
-                    if (isNewerVersion(release.tagName, currentVersionName, currentVersionCode)) {
+                    val versionCandidate = if (extractNumericSegments(release.tagName) != null) {
+                        release.tagName
+                    } else {
+                        release.releaseName
+                    }
+
+                    if (isNewerVersion(versionCandidate, currentVersionName, currentVersionCode)) {
                         GitHubUpdateUiState.UpdateAvailable(release)
                     } else if (userInitiated) {
-                        GitHubUpdateUiState.UpToDate(currentVersionName, currentVersionCode)
+                        GitHubUpdateUiState.UpToDate(
+                            currentVersionName = currentVersionName,
+                            currentVersionCode = currentVersionCode,
+                            latestRemoteTag = release.displayVersion
+                        )
                     } else {
                         GitHubUpdateUiState.Idle
                     }
@@ -277,15 +288,23 @@ class GitHubUpdateChecker(
                 Log.w(TAG, "Refusing to open untrusted update URL.")
                 return false
             }
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val chooser = Intent.createChooser(viewIntent, "Open update link with").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             return runCatching {
-                context.startActivity(intent)
+                context.startActivity(chooser)
                 true
-            }.getOrElse { err ->
-                Log.w(TAG, "No activity available to open update URL: ${err.message}")
-                false
+            }.getOrElse {
+                runCatching {
+                    context.startActivity(viewIntent)
+                    true
+                }.getOrElse { err ->
+                    Log.w(TAG, "No activity available to open update URL: ${err.message}")
+                    false
+                }
             }
         }
 
@@ -306,9 +325,9 @@ class GitHubUpdateChecker(
 }
 
 /**
- * Session-scoped state holder for GitHub Releases update checks.
+ * Session-scoped state holder for GitHub Releases update checks and direct in-app APK downloads.
  * Ensures the automatic startup check runs at most once per app session while supporting manual
- * refreshes from Settings at any time.
+ * refreshes from Settings and direct Fire TV / Android APK installation without a browser.
  */
 class GitHubUpdateController(
     private val checker: GitHubUpdateChecker = GitHubUpdateChecker()
@@ -322,8 +341,12 @@ class GitHubUpdateController(
     private val _showDetailsDialog = MutableStateFlow(false)
     val showDetailsDialog: StateFlow<Boolean> = _showDetailsDialog.asStateFlow()
 
+    private val _downloadState = MutableStateFlow<ApkDownloadState>(ApkDownloadState.Idle)
+    val downloadState: StateFlow<ApkDownloadState> = _downloadState.asStateFlow()
+
     @Volatile
     private var startupCheckStarted = false
+    private var downloadJob: kotlinx.coroutines.Job? = null
 
     fun isConfigured(): Boolean = checker.isConfigured()
 
@@ -359,6 +382,107 @@ class GitHubUpdateController(
 
     fun closeDetailsDialog() {
         _showDetailsDialog.value = false
+    }
+
+    fun cancelDownload() {
+        downloadJob?.cancel()
+        downloadJob = null
+        _downloadState.value = ApkDownloadState.Idle
+    }
+
+    fun downloadAndInstall(
+        context: Context,
+        scope: CoroutineScope,
+        release: GitHubReleaseInfo
+    ) {
+        val appContext = context.applicationContext
+        _showDetailsDialog.value = true
+
+        // If already downloaded for this exact release, jump straight to install/permission step
+        val existingReady = _downloadState.value
+        if (existingReady is ApkDownloadState.ReadyToInstall &&
+            existingReady.release.tagName == release.tagName &&
+            existingReady.apkFile.exists()
+        ) {
+            triggerInstallOrPermission(appContext, release, existingReady.apkFile)
+            return
+        }
+        if (existingReady is ApkDownloadState.NeedsInstallPermission &&
+            existingReady.release.tagName == release.tagName &&
+            existingReady.apkFile.exists()
+        ) {
+            triggerInstallOrPermission(appContext, release, existingReady.apkFile)
+            return
+        }
+
+        if (release.apkAssetUrl.isNullOrBlank()) {
+            _downloadState.value = ApkDownloadState.Error(
+                release = release,
+                message = "No .apk asset was attached to ${release.displayVersion} on GitHub."
+            )
+            return
+        }
+
+        downloadJob?.cancel()
+        _downloadState.value = ApkDownloadState.Downloading(
+            release = release,
+            bytesDownloaded = 0L,
+            totalBytes = release.apkSizeBytes ?: -1L
+        )
+
+        downloadJob = scope.launch {
+            val result = GitHubApkInstaller.downloadReleaseApk(
+                context = appContext,
+                release = release,
+                onProgress = { downloaded, total ->
+                    _downloadState.value = ApkDownloadState.Downloading(
+                        release = release,
+                        bytesDownloaded = downloaded,
+                        totalBytes = total
+                    )
+                }
+            )
+            result.onSuccess { apkFile ->
+                triggerInstallOrPermission(appContext, release, apkFile)
+            }.onFailure { err ->
+                _downloadState.value = ApkDownloadState.Error(
+                    release = release,
+                    message = err.message ?: "Update download failed."
+                )
+            }
+        }
+    }
+
+    fun triggerInstallOrPermission(
+        context: Context,
+        release: GitHubReleaseInfo,
+        apkFile: java.io.File
+    ) {
+        val appContext = context.applicationContext
+        if (!apkFile.exists()) {
+            _downloadState.value = ApkDownloadState.Error(
+                release = release,
+                message = "Downloaded update file expired. Tap Retry Download to fetch it again."
+            )
+            return
+        }
+
+        if (!GitHubApkInstaller.canRequestPackageInstalls(appContext)) {
+            _downloadState.value = ApkDownloadState.NeedsInstallPermission(release, apkFile)
+            return
+        }
+
+        _downloadState.value = ApkDownloadState.ReadyToInstall(release, apkFile)
+        GitHubApkInstaller.launchApkInstaller(appContext, apkFile).onFailure { err ->
+            _downloadState.value = ApkDownloadState.Error(
+                release = release,
+                message = err.message ?: "Could not launch the system installer."
+            )
+        }
+    }
+
+    fun openInstallPermissionSettings(context: Context): Boolean {
+        return GitHubApkInstaller.openInstallUnknownAppsSettings(context.applicationContext)
     }
 
     fun openUpdate(context: Context, release: GitHubReleaseInfo): Boolean {
