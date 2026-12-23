@@ -15,6 +15,8 @@ import com.example.ui.theme.StreamSyncTheme
 import com.example.update.GitHubReleaseInfo
 import com.example.update.GitHubUpdateChecker
 import com.example.update.GitHubUpdateUiState
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -248,6 +250,102 @@ class SideloadAuthAndUpdateTest {
             } finally {
                 com.example.auth.PlayServicesAvailability.testOverride = null
             }
+        }
+    }
+
+    @Test
+    fun authScreen_tvModeShowsPhoneQrButtonAndOpensDialog() {
+        composeRule.setContent {
+            StreamSyncTheme {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.example.ui.components.LocalIsTv provides true
+                ) {
+                    AuthScreen(
+                        onAuthSuccess = {},
+                        onSkipSignIn = {},
+                        isGooglePlayServicesAvailable = false
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("auth_phone_qr_button").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("auth_phone_handoff_dialog").assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_phone_handoff_close_button").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("auth_phone_handoff_dialog").assertDoesNotExist()
+    }
+
+    @Test
+    fun authPhoneHandoffServer_enforcesTokenAndProcessesSubmissions() = kotlinx.coroutines.runBlocking {
+        var lastAction: com.example.auth.AuthHandoffAction? = null
+        var lastEmail: String? = null
+        val server = com.example.auth.AuthPhoneHandoffServer { submission ->
+            lastAction = submission.action
+            lastEmail = submission.email
+            com.example.auth.AuthHandoffResult(
+                ok = true,
+                message = "Signed in!",
+                authCompleted = submission.action != com.example.auth.AuthHandoffAction.RESET_PASSWORD
+            )
+        }
+
+        val session = server.start(this, explicitHostIp = "127.0.0.1").getOrThrow()
+        val client = okhttp3.OkHttpClient()
+        try {
+            // Missing token must be rejected with 403
+            val unauthResp = client.newCall(
+                okhttp3.Request.Builder().url(session.displayUrl).get().build()
+            ).execute()
+            assertEquals(403, unauthResp.code)
+            unauthResp.close()
+
+            // Valid QR URL serves the mobile sign-in HTML page with security headers
+            val pageResp = client.newCall(
+                okhttp3.Request.Builder().url(session.qrUrl).get().build()
+            ).execute()
+            assertEquals(200, pageResp.code)
+            assertEquals("no-store", pageResp.header("Cache-Control"))
+            assertEquals("DENY", pageResp.header("X-Frame-Options"))
+            val html = pageResp.body?.string().orEmpty()
+            assertTrue(html.contains("Sign In From Your Phone"))
+            pageResp.close()
+
+            // Valid POST reset_password succeeds without closing server
+            val mediaType = "application/json; charset=utf-8".toMediaType()
+            val resetResp = client.newCall(
+                okhttp3.Request.Builder()
+                    .url("${session.displayUrl}/api/auth")
+                    .header("X-Session-Token", session.token)
+                    .post(
+                        """{"action":"reset_password","email":"family@gmail.com","password":""}"""
+                            .toRequestBody(mediaType)
+                    )
+                    .build()
+            ).execute()
+            assertEquals(200, resetResp.code)
+            assertEquals(com.example.auth.AuthHandoffAction.RESET_PASSWORD, lastAction)
+            assertEquals("family@gmail.com", lastEmail)
+            resetResp.close()
+
+            // Valid POST sign_in succeeds and triggers callback
+            val signInResp = client.newCall(
+                okhttp3.Request.Builder()
+                    .url("${session.displayUrl}/api/auth")
+                    .header("X-Session-Token", session.token)
+                    .post(
+                        """{"action":"sign_in","email":"member@gmail.com","password":"password123"}"""
+                            .toRequestBody(mediaType)
+                    )
+                    .build()
+            ).execute()
+            assertEquals(200, signInResp.code)
+            assertEquals(com.example.auth.AuthHandoffAction.SIGN_IN, lastAction)
+            assertEquals("member@gmail.com", lastEmail)
+            signInResp.close()
+        } finally {
+            server.stop()
         }
     }
 }

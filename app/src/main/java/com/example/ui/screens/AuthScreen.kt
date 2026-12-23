@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.HorizontalDivider
@@ -74,6 +75,7 @@ import com.example.auth.PlayServicesAvailability
 import com.example.auth.createAccountWithEmailPassword
 import com.example.auth.sendFirebasePasswordResetEmail
 import com.example.auth.signInWithEmailPassword
+import com.example.ui.components.AuthPhoneHandoffDialog
 import com.example.ui.components.LocalIsTv
 import com.example.ui.components.StreamSyncBrandBadge
 import com.example.ui.components.TvActionPill
@@ -115,6 +117,7 @@ fun AuthScreen(
     val colors = MaterialTheme.colorScheme
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    var showPhoneQrDialog by remember { mutableStateOf(false) }
     val primaryFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(isTv) {
@@ -122,6 +125,25 @@ fun AuthScreen(
             delay(120L)
             runCatching { primaryFocusRequester.requestFocus() }
         }
+    }
+
+    if (showPhoneQrDialog) {
+        AuthPhoneHandoffDialog(
+            onEmailSignIn = onEmailSignIn,
+            onEmailSignUp = onEmailSignUp,
+            onSendPasswordReset = onSendPasswordReset,
+            onAuthSuccess = {
+                showPhoneQrDialog = false
+                errorMessage = null
+                statusMessage = null
+                onAuthSuccess()
+            },
+            onPasswordResetSent = { sentEmail ->
+                errorMessage = null
+                statusMessage = "Password link sent to $sentEmail. Set your password on your phone, then sign in!"
+            },
+            onDismiss = { showPhoneQrDialog = false }
+        )
     }
 
     BoxWithConstraints(
@@ -233,6 +255,8 @@ fun AuthScreen(
                     onEmailSignUp = onEmailSignUp,
                     onSendPasswordReset = onSendPasswordReset,
                     onSkipSignIn = onSkipSignIn,
+                    onOpenPhoneQr = { showPhoneQrDialog = true },
+                    showPhoneQrOption = true,
                     primaryFocusRequester = primaryFocusRequester,
                     compact = true,
                     showInlineExistingGoogleHint = false,
@@ -310,6 +334,8 @@ fun AuthScreen(
                     onEmailSignUp = onEmailSignUp,
                     onSendPasswordReset = onSendPasswordReset,
                     onSkipSignIn = onSkipSignIn,
+                    onOpenPhoneQr = { showPhoneQrDialog = true },
+                    showPhoneQrOption = false,
                     primaryFocusRequester = primaryFocusRequester,
                     compact = false,
                     showInlineExistingGoogleHint = true,
@@ -333,6 +359,8 @@ private fun AuthActionCard(
     onEmailSignUp: suspend (String, String) -> Result<Unit>,
     onSendPasswordReset: suspend (String) -> Result<Unit>,
     onSkipSignIn: () -> Unit,
+    onOpenPhoneQr: () -> Unit,
+    showPhoneQrOption: Boolean,
     primaryFocusRequester: FocusRequester,
     compact: Boolean,
     showInlineExistingGoogleHint: Boolean,
@@ -408,6 +436,22 @@ private fun AuthActionCard(
                 textAlign = TextAlign.Center
             )
 
+            // Easiest TV option: scan QR and type on your phone keyboard
+            if (showPhoneQrOption) {
+                TvActionPill(
+                    text = stringResource(R.string.auth_sign_in_from_phone_qr),
+                    icon = Icons.Default.QrCode2,
+                    primary = true,
+                    accentColor = CinemaCyan,
+                    enabled = !isSubmitting,
+                    onClick = onOpenPhoneQr,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(primaryFocusRequester)
+                        .testTag("auth_phone_qr_button")
+                )
+            }
+
             // Mode switcher (Sign In / Create Account)
             if (mode != AuthCardMode.RESET_PASSWORD) {
                 Row(
@@ -421,8 +465,7 @@ private fun AuthActionCard(
                             mode = AuthCardMode.SIGN_IN
                             onClearMessages()
                         },
-                        modifier = Modifier
-                            .focusRequester(primaryFocusRequester)
+                        modifier = (if (!showPhoneQrOption) Modifier.focusRequester(primaryFocusRequester) else Modifier)
                             .testTag("auth_mode_sign_in")
                     )
                     TvFilterChip(

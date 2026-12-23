@@ -6,10 +6,10 @@ package com.example.update
  * Replace the blank value below with your GitHub repository in "owner/repo" format,
  * for example:
  *
- *     const val GITHUB_UPDATE_REPO: String = "my-username/streamsync-sideload"
+ *     const val GITHUB_UPDATE_REPO: String = "entrybees/streamsyncapk"
  *
  * Leave blank ("") to disable automatic startup update checks until your repo is published.
  */
 object UpdateConfig {
-    const val GITHUB_UPDATE_REPO: String = ""
+    const val GITHUB_UPDATE_REPO: String = "entrybees/streamsyncapk"
 }

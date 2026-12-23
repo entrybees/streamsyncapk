@@ -87,11 +87,19 @@ Because this fork shares your existing Firebase project (`gen-lang-client-044409
 
 1. **Enable Email/Password Sign-In:** In **Firebase Console → Authentication → Sign-in method**, make sure **Email/Password** is enabled.
    - Existing family members who previously signed in with Google can tap **Forgot / Set Password (Existing Google Users)** on Fire TV, enter their same Gmail address, set a password from the reset link, and immediately sign in to access their existing profiles, add-ons, IPTV sources, and watch history.
-2. **(Optional) Add Your New Keystore SHA-1 for Sideloaded Google Sign-In:** If you also want the optional **"Continue with Google"** button to work on sideloaded Android phones / Google TV devices signed with your new `.jks` key, get its SHA-1:
-   ```bash
-   keytool -list -v -keystore streamsync-release.jks -alias upload | grep SHA1
-   ```
-   and add that SHA-1 fingerprint for `com.aistudio.streamsync.mvdwrq` (under your Android app in **Firebase Console → Project Settings**). *(Email/Password sign-in and Firestore sync work immediately with zero SHA-1 registration, and keeping `com.aistudio.streamsync.mvdwrq` lets the sideload build install side-by-side with your Play Store build.)*
+2. **(Optional) Register Your Sideload App + Keystore SHA-1 for "Continue with Google":**
+   *(Email/Password sign-in, Phone QR sign-in, and Firestore sync already work immediately with zero SHA-1 registration. Only do this if you also want the optional "Continue with Google" button to work on sideloaded Google TV / Android devices.)*
+   1. Print your release keystore's **SHA-1** (and **SHA-256**) fingerprint:
+      ```bash
+      keytool -list -v -keystore streamsync-release.jks -alias upload
+      ```
+      Copy the line starting with `SHA1:` (e.g. `AA:BB:CC:...`).
+   2. Open **Firebase Console** → select project **`gen-lang-client-0444090368`** → click the **gear icon → Project Settings**.
+   3. Scroll down to **Your apps** → click **Add app → Android**.
+   4. Enter Android package name: **`com.aistudio.streamsync.mvdwrq`** (app nickname e.g. `StreamSync Sideload`), paste your **`SHA1:`** fingerprint into the signing certificate field, and click **Register app**.
+      - *(Optional: also add your `SHA-256` fingerprint under that app's **SHA certificate fingerprints** section.)*
+   5. Click **Download `google-services.json`** and replace `app/google-services.json` in this repo (Firebase automatically includes both your Play Store app `com.aistudio.streamsync.vqrmkp` and your Sideload app `com.aistudio.streamsync.mvdwrq` inside the same downloaded file).
+   6. Commit and tag a new release — **"Continue with Google"** will now authorize on sideloaded Google TV and Android devices signed with `streamsync-release.jks`.
 
 ---
 

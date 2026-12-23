@@ -90,4 +90,5 @@
     <string name="github_update_check_button">Check for Updates</string>
     <string name="github_update_details_button">Release Notes</string>
     <string name="github_update_later_button">Later</string>
+    <string name="auth_sign_in_from_phone_qr">Sign In / Set Up from Phone (QR)</string>
 </resources>
