@@ -254,7 +254,7 @@ class SideloadAuthAndUpdateTest {
     }
 
     @Test
-    fun authScreen_tvModeShowsPhoneQrButtonAndOpensDialog() {
+    fun authScreen_tvModeShowsQrImmediatelyAndTogglesRemoteForm() {
         composeRule.setContent {
             StreamSyncTheme {
                 androidx.compose.runtime.CompositionLocalProvider(
@@ -269,12 +269,20 @@ class SideloadAuthAndUpdateTest {
             }
         }
 
-        composeRule.onNodeWithTag("auth_phone_qr_button").assertIsDisplayed().performClick()
+        // TV opens directly to the live Phone QR screen with NO text inputs popping up the keyboard
+        composeRule.onNodeWithTag("auth_tv_qr_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_phone_handoff_status").assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_spam_folder_tip").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_email_input").assertDoesNotExist()
+        composeRule.onNodeWithTag("google_sign_in_button").assertDoesNotExist()
+
+        // Optional TV remote fallback can still be opened and closed cleanly
+        composeRule.onNodeWithTag("auth_use_tv_keyboard_button").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("auth_phone_handoff_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("auth_phone_handoff_close_button").performClick()
+        composeRule.onNodeWithTag("auth_email_input").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_back_to_qr_button").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("auth_phone_handoff_dialog").assertDoesNotExist()
+        composeRule.onNodeWithTag("auth_tv_qr_card").assertIsDisplayed()
     }
 
     @Test
@@ -301,7 +309,7 @@ class SideloadAuthAndUpdateTest {
             assertEquals(403, unauthResp.code)
             unauthResp.close()
 
-            // Valid QR URL serves the mobile sign-in HTML page with security headers
+            // Valid QR URL serves the mobile sign-in HTML page with security headers & spam folder tip
             val pageResp = client.newCall(
                 okhttp3.Request.Builder().url(session.qrUrl).get().build()
             ).execute()
@@ -310,6 +318,7 @@ class SideloadAuthAndUpdateTest {
             assertEquals("DENY", pageResp.header("X-Frame-Options"))
             val html = pageResp.body?.string().orEmpty()
             assertTrue(html.contains("Sign In From Your Phone"))
+            assertTrue(html.contains("Spam / Junk"))
             pageResp.close()
 
             // Valid POST reset_password succeeds without closing server

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -27,8 +28,10 @@ import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MarkEmailUnread
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.QrCode2
@@ -75,7 +78,7 @@ import com.example.auth.PlayServicesAvailability
 import com.example.auth.createAccountWithEmailPassword
 import com.example.auth.sendFirebasePasswordResetEmail
 import com.example.auth.signInWithEmailPassword
-import com.example.ui.components.AuthPhoneHandoffDialog
+import com.example.ui.components.EmbeddedAuthPhoneQrCard
 import com.example.ui.components.LocalIsTv
 import com.example.ui.components.StreamSyncBrandBadge
 import com.example.ui.components.TvActionPill
@@ -117,33 +120,27 @@ fun AuthScreen(
     val colors = MaterialTheme.colorScheme
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
-    var showPhoneQrDialog by remember { mutableStateOf(false) }
-    val primaryFocusRequester = remember { FocusRequester() }
+    var showTvManualForm by remember { mutableStateOf(false) }
+    val tvPrimaryFocusRequester = remember { FocusRequester() }
+    val manualFocusRequester = remember { FocusRequester() }
 
-    LaunchedEffect(isTv) {
-        if (isTv) {
-            delay(120L)
-            runCatching { primaryFocusRequester.requestFocus() }
-        }
+    BackHandler(enabled = showTvManualForm) {
+        showTvManualForm = false
+        errorMessage = null
+        statusMessage = null
     }
 
-    if (showPhoneQrDialog) {
-        AuthPhoneHandoffDialog(
-            onEmailSignIn = onEmailSignIn,
-            onEmailSignUp = onEmailSignUp,
-            onSendPasswordReset = onSendPasswordReset,
-            onAuthSuccess = {
-                showPhoneQrDialog = false
-                errorMessage = null
-                statusMessage = null
-                onAuthSuccess()
-            },
-            onPasswordResetSent = { sentEmail ->
-                errorMessage = null
-                statusMessage = "Password link sent to $sentEmail. Set your password on your phone, then sign in!"
-            },
-            onDismiss = { showPhoneQrDialog = false }
-        )
+    LaunchedEffect(isTv, showTvManualForm) {
+        if (isTv) {
+            delay(120L)
+            runCatching {
+                if (showTvManualForm) {
+                    manualFocusRequester.requestFocus()
+                } else {
+                    tvPrimaryFocusRequester.requestFocus()
+                }
+            }
+        }
     }
 
     BoxWithConstraints(
@@ -159,12 +156,35 @@ fun AuthScreen(
                 )
             )
             .safeDrawingPadding()
-            .padding(horizontal = if (isTv) 40.dp else 20.dp, vertical = if (isTv) 16.dp else 18.dp),
+            .padding(horizontal = if (isTv) 44.dp else 20.dp, vertical = if (isTv) 20.dp else 18.dp),
         contentAlignment = Alignment.Center
     ) {
         val useWideLayout = isTv || maxWidth >= 700.dp
 
-        if (useWideLayout) {
+        if (useWideLayout && !showTvManualForm) {
+            // TV / WIDE DEFAULT: Instant Phone QR Sign-In — zero text fields, zero accidental keyboard popups
+            TvQrFirstAuthLayout(
+                hasPlayServices = hasPlayServices,
+                errorMessage = errorMessage,
+                onErrorMessage = { errorMessage = it },
+                onAuthSuccess = {
+                    errorMessage = null
+                    statusMessage = null
+                    onAuthSuccess()
+                },
+                onEmailSignIn = onEmailSignIn,
+                onEmailSignUp = onEmailSignUp,
+                onSendPasswordReset = onSendPasswordReset,
+                onUseTvRemoteForm = {
+                    errorMessage = null
+                    statusMessage = null
+                    showTvManualForm = true
+                },
+                onSkipSignIn = onSkipSignIn,
+                primaryFocusRequester = tvPrimaryFocusRequester
+            )
+        } else if (useWideLayout) {
+            // OPTIONAL TV FALLBACK: Manual Email/Password form with clear "Back to Phone QR Code"
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -172,64 +192,43 @@ fun AuthScreen(
                 horizontalArrangement = Arrangement.spacedBy(32.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // LEFT COLUMN: Brand, tagline, feature pills & Fire TV note
                 Column(
-                    modifier = Modifier.weight(0.95f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(0.90f),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
                     horizontalAlignment = Alignment.Start
                 ) {
                     StreamSyncBrandBadge()
 
                     Text(
-                        text = "One Streaming Hub.\nEvery Profile. Every TV.",
+                        text = "Sign In with TV Remote",
                         style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
                         color = colors.onBackground
                     )
 
                     Text(
-                        text = stringResource(R.string.tagline_welcome),
+                        text = "Prefer typing on your phone instead? Return to the QR code anytime.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = colors.onSurfaceVariant
                     )
 
-                    Spacer(modifier = Modifier.height(2.dp))
+                    TvActionPill(
+                        text = stringResource(R.string.auth_back_to_qr),
+                        icon = Icons.Default.QrCode2,
+                        primary = true,
+                        accentColor = CinemaCyan,
+                        onClick = {
+                            errorMessage = null
+                            statusMessage = null
+                            showTvManualForm = false
+                        },
+                        modifier = Modifier
+                            .focusRequester(manualFocusRequester)
+                            .testTag("auth_back_to_qr_button")
+                    )
 
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FeaturePill(
-                            icon = Icons.Default.People,
-                            label = "Household Profiles"
-                        )
-                        FeaturePill(
-                            icon = Icons.Default.Extension,
-                            label = "Stremio Add-ons"
-                        )
-                        FeaturePill(
-                            icon = Icons.Default.LiveTv,
-                            label = "IPTV Live TV",
-                            highlightAmber = true
-                        )
-                    }
-
-                    // Helpful family-member note on wide/TV screens
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = CinemaCyan.copy(alpha = 0.10f),
-                        border = BorderStroke(1.dp, CinemaCyan.copy(alpha = 0.28f)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = stringResource(R.string.auth_existing_google_note),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurface.copy(alpha = 0.90f),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                        )
-                    }
+                    SpamAndGoogleTipCard()
                 }
 
-                // RIGHT COLUMN: Hybrid Email/Password + Optional Google + Local Card
                 AuthActionCard(
                     hasPlayServices = hasPlayServices,
                     errorMessage = errorMessage,
@@ -255,17 +254,15 @@ fun AuthScreen(
                     onEmailSignUp = onEmailSignUp,
                     onSendPasswordReset = onSendPasswordReset,
                     onSkipSignIn = onSkipSignIn,
-                    onOpenPhoneQr = { showPhoneQrDialog = true },
-                    showPhoneQrOption = true,
-                    primaryFocusRequester = primaryFocusRequester,
                     compact = true,
                     showInlineExistingGoogleHint = false,
                     modifier = Modifier
-                        .weight(1.05f)
+                        .weight(1.10f)
                         .verticalScroll(rememberScrollState())
                 )
             }
         } else {
+            // PHONE / NARROW LAYOUT: Direct touch-friendly form
             Column(
                 modifier = Modifier
                     .widthIn(max = 480.dp)
@@ -294,19 +291,9 @@ fun AuthScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    FeaturePill(
-                        icon = Icons.Default.People,
-                        label = "Household Profiles"
-                    )
-                    FeaturePill(
-                        icon = Icons.Default.Extension,
-                        label = "Stremio Add-ons"
-                    )
-                    FeaturePill(
-                        icon = Icons.Default.LiveTv,
-                        label = "IPTV Live TV",
-                        highlightAmber = true
-                    )
+                    FeaturePill(icon = Icons.Default.People, label = "Household Profiles")
+                    FeaturePill(icon = Icons.Default.Extension, label = "Stremio Add-ons")
+                    FeaturePill(icon = Icons.Default.LiveTv, label = "IPTV Live TV", highlightAmber = true)
                 }
 
                 AuthActionCard(
@@ -334,14 +321,214 @@ fun AuthScreen(
                     onEmailSignUp = onEmailSignUp,
                     onSendPasswordReset = onSendPasswordReset,
                     onSkipSignIn = onSkipSignIn,
-                    onOpenPhoneQr = { showPhoneQrDialog = true },
-                    showPhoneQrOption = false,
-                    primaryFocusRequester = primaryFocusRequester,
                     compact = false,
                     showInlineExistingGoogleHint = true,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun TvQrFirstAuthLayout(
+    hasPlayServices: Boolean,
+    errorMessage: String?,
+    onErrorMessage: (String) -> Unit,
+    onAuthSuccess: () -> Unit,
+    onEmailSignIn: suspend (String, String) -> Result<Unit>,
+    onEmailSignUp: suspend (String, String) -> Result<Unit>,
+    onSendPasswordReset: suspend (String) -> Result<Unit>,
+    onUseTvRemoteForm: () -> Unit,
+    onSkipSignIn: () -> Unit,
+    primaryFocusRequester: FocusRequester
+) {
+    val colors = MaterialTheme.colorScheme
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .widthIn(max = 1020.dp),
+        horizontalArrangement = Arrangement.spacedBy(36.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // LEFT COLUMN: Clear phone-scan guide + 2–3 simple D-pad buttons (no text inputs!)
+        Column(
+            modifier = Modifier
+                .weight(1.08f)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.Start
+        ) {
+            StreamSyncBrandBadge()
+
+            Text(
+                text = stringResource(R.string.auth_tv_qr_headline),
+                style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+                color = colors.onBackground
+            )
+
+            Text(
+                text = stringResource(R.string.auth_tv_qr_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant
+            )
+
+            // Clear bullet breakdown of what scanning the QR code lets you do
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = colors.surface.copy(alpha = 0.85f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "What you can do on your phone:",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = CinemaCyan
+                    )
+                    QrCapabilityRow(
+                        number = "1",
+                        title = "Sign In or Create Account",
+                        detail = "Type your email & password easily on your phone — this TV signs in automatically."
+                    )
+                    QrCapabilityRow(
+                        number = "2",
+                        title = "Existing Google User? Set a Password",
+                        detail = "Tap Set / Reset on your phone with your same Gmail to keep all existing profiles & data."
+                    )
+                }
+            }
+
+            SpamAndGoogleTipCard()
+
+            if (!errorMessage.isNullOrBlank()) {
+                Text(
+                    text = errorMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.error,
+                    modifier = Modifier.testTag("auth_error_message")
+                )
+            }
+
+            Spacer(modifier = Modifier.height(2.dp))
+
+            // Simple, flat D-pad actions (never pops up a keyboard)
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (hasPlayServices) {
+                    GoogleSignInButton(
+                        onAuthSuccess = onAuthSuccess,
+                        onAuthError = onErrorMessage,
+                        secondaryStyle = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(primaryFocusRequester)
+                    )
+                }
+
+                TvActionPill(
+                    text = stringResource(R.string.auth_use_tv_keyboard),
+                    icon = Icons.Default.Keyboard,
+                    primary = false,
+                    accentColor = CinemaCyan,
+                    onClick = onUseTvRemoteForm,
+                    modifier = (if (!hasPlayServices) Modifier.focusRequester(primaryFocusRequester) else Modifier)
+                        .fillMaxWidth()
+                        .testTag("auth_use_tv_keyboard_button")
+                )
+
+                TvActionPill(
+                    text = stringResource(R.string.continue_locally),
+                    primary = false,
+                    onClick = onSkipSignIn,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("skip_sign_in_button")
+                )
+            }
+        }
+
+        // RIGHT COLUMN: Live QR Code — active immediately!
+        EmbeddedAuthPhoneQrCard(
+            onEmailSignIn = onEmailSignIn,
+            onEmailSignUp = onEmailSignUp,
+            onSendPasswordReset = onSendPasswordReset,
+            onAuthSuccess = onAuthSuccess,
+            onPasswordResetSent = { /* Status shown live inside the QR card */ },
+            modifier = Modifier.weight(0.92f)
+        )
+    }
+}
+
+@Composable
+private fun QrCapabilityRow(
+    number: String,
+    title: String,
+    detail: String
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.Top
+    ) {
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = CinemaCyan.copy(alpha = 0.18f),
+            border = BorderStroke(1.dp, CinemaCyan.copy(alpha = 0.45f))
+        ) {
+            Text(
+                text = number,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = CinemaCyan,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                color = Color.White
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpamAndGoogleTipCard(modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = BroadcastAmber.copy(alpha = 0.12f),
+        border = BorderStroke(1.dp, BroadcastAmber.copy(alpha = 0.38f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("auth_spam_folder_tip")
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.MarkEmailUnread,
+                contentDescription = null,
+                tint = BroadcastAmber,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = "Check your Spam / Junk folder: password setup & reset emails often land there instead of your main inbox.",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White.copy(alpha = 0.92f)
+            )
         }
     }
 }
@@ -359,9 +546,6 @@ private fun AuthActionCard(
     onEmailSignUp: suspend (String, String) -> Result<Unit>,
     onSendPasswordReset: suspend (String) -> Result<Unit>,
     onSkipSignIn: () -> Unit,
-    onOpenPhoneQr: () -> Unit,
-    showPhoneQrOption: Boolean,
-    primaryFocusRequester: FocusRequester,
     compact: Boolean,
     showInlineExistingGoogleHint: Boolean,
     modifier: Modifier = Modifier
@@ -400,7 +584,7 @@ private fun AuthActionCard(
                         onSendPasswordReset(trimmed)
                             .onSuccess {
                                 onStatusMessage(
-                                    "Password link sent to $trimmed. Open the email to set your password, then return here to sign in."
+                                    "Password link sent to $trimmed. Check your inbox (and Spam/Junk folder) to set your password, then return here to sign in."
                                 )
                             }
                             .onFailure {
@@ -436,22 +620,6 @@ private fun AuthActionCard(
                 textAlign = TextAlign.Center
             )
 
-            // Easiest TV option: scan QR and type on your phone keyboard
-            if (showPhoneQrOption) {
-                TvActionPill(
-                    text = stringResource(R.string.auth_sign_in_from_phone_qr),
-                    icon = Icons.Default.QrCode2,
-                    primary = true,
-                    accentColor = CinemaCyan,
-                    enabled = !isSubmitting,
-                    onClick = onOpenPhoneQr,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(primaryFocusRequester)
-                        .testTag("auth_phone_qr_button")
-                )
-            }
-
             // Mode switcher (Sign In / Create Account)
             if (mode != AuthCardMode.RESET_PASSWORD) {
                 Row(
@@ -465,8 +633,7 @@ private fun AuthActionCard(
                             mode = AuthCardMode.SIGN_IN
                             onClearMessages()
                         },
-                        modifier = (if (!showPhoneQrOption) Modifier.focusRequester(primaryFocusRequester) else Modifier)
-                            .testTag("auth_mode_sign_in")
+                        modifier = Modifier.testTag("auth_mode_sign_in")
                     )
                     TvFilterChip(
                         label = stringResource(R.string.auth_tab_create_account),
@@ -492,6 +659,7 @@ private fun AuthActionCard(
                         modifier = Modifier.padding(12.dp)
                     )
                 }
+                SpamAndGoogleTipCard()
             }
 
             // Email input

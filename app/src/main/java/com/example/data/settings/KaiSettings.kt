@@ -99,7 +99,7 @@ data class KaiSettings(
     val defaultPlaybackSpeed: Float = 1.0f,
     val seekStepSeconds: Int = 10,
     val skipIntroSeconds: Int = 85,
-    val showSkipIntroButton: Boolean = true,
+    val showSkipIntroButton: Boolean = false,
     val skipIntroDisplaySeconds: Int = 15, // 0 = stay visible through full opening window; 10..60 = auto-hide timer
     val defaultAspectRatio: PlayerAspectMode = PlayerAspectMode.FIT,
     val preferHighestQualityBadge: Boolean = true,
@@ -108,7 +108,7 @@ data class KaiSettings(
     // Smart Audio & Subtitles
     val preferredAudioLanguage: String = "en",
     val preferredSubtitleLanguage: String = "en",
-    val subtitlesEnabledByDefault: Boolean = true,
+    val subtitlesEnabledByDefault: Boolean = false,
     val subtitleFontSizeSp: Float = 20f,
     val subtitleColorPreset: SubtitleColorPreset = SubtitleColorPreset.WHITE,
     val subtitleBackgroundStyle: SubtitleBgStyle = SubtitleBgStyle.NONE_SHADOW
@@ -162,7 +162,7 @@ class KaiSettingsStore(context: Context) {
             defaultPlaybackSpeed = prefs.getFloat(KEY_PLAYBACK_SPEED, 1.0f).coerceIn(0.5f, 2.0f),
             seekStepSeconds = prefs.getInt(KEY_SEEK_STEP_SEC, 10).coerceIn(5, 60),
             skipIntroSeconds = prefs.getInt(KEY_SKIP_INTRO_SEC, 85).coerceIn(30, 180),
-            showSkipIntroButton = prefs.getBoolean(KEY_SHOW_SKIP_INTRO, true),
+            showSkipIntroButton = prefs.getBoolean(KEY_SHOW_SKIP_INTRO, false),
             skipIntroDisplaySeconds = prefs.getInt(KEY_SKIP_INTRO_DISPLAY_SEC, 15).let { raw ->
                 if (raw <= 0) 0 else raw.coerceIn(10, 120)
             },
@@ -171,7 +171,7 @@ class KaiSettingsStore(context: Context) {
             hudAutoHideSeconds = prefs.getInt(KEY_HUD_HIDE_SEC, 5).coerceIn(3, 12),
             preferredAudioLanguage = prefs.getString(KEY_AUDIO_LANG, "en") ?: "en",
             preferredSubtitleLanguage = prefs.getString(KEY_SUB_LANG, "en") ?: "en",
-            subtitlesEnabledByDefault = prefs.getBoolean(KEY_SUBS_DEFAULT, true),
+            subtitlesEnabledByDefault = prefs.getBoolean(KEY_SUBS_DEFAULT, false),
             subtitleFontSizeSp = prefs.getFloat(KEY_SUB_FONT_SIZE, 20f).coerceIn(14f, 32f),
             subtitleColorPreset = subColor,
             subtitleBackgroundStyle = subBg

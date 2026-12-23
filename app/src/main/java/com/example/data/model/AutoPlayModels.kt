@@ -99,7 +99,7 @@ enum class SubtitleMode(val label: String, val description: String) {
 
     companion object {
         fun fromName(raw: String?): SubtitleMode =
-            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: FORCED_ONLY
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: ALWAYS_OFF
     }
 }
 
@@ -166,7 +166,7 @@ data class AutoPlayConfig(
     val excludedAudioLanguages: List<String> = emptyList(),
     val unknownAudioLanguagePolicy: String = UnknownLanguagePolicy.ALLOW.name,
     val preferredSubtitleLanguage: String = "en",
-    val subtitleMode: String = SubtitleMode.FORCED_ONLY.name,
+    val subtitleMode: String = SubtitleMode.ALWAYS_OFF.name,
     val preferSubtitlesMatchingAudio: Boolean = false
 ) {
     fun normalized(): AutoPlayConfig {

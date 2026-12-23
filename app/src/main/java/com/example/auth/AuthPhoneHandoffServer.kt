@@ -339,7 +339,7 @@ class AuthPhoneHandoffServer(
         private const val SOCKET_TIMEOUT_MS = 10_000
         private const val MAX_HEADER_BYTES = 16 * 1024
         private const val MAX_BODY_BYTES = 16 * 1024
-        private const val DEFAULT_SESSION_TIMEOUT_MS = 5 * 60 * 1000L
+        private const val DEFAULT_SESSION_TIMEOUT_MS = 10 * 60 * 1000L
 
         private fun generateSessionToken(): String {
             val bytes = ByteArray(16)
@@ -386,7 +386,11 @@ class AuthPhoneHandoffServer(
     }
     .hint {
       background: #0B192C; border: 1px solid rgba(56, 189, 248, 0.35);
-      border-radius: 12px; padding: 12px; margin-bottom: 14px; font-size: 13px; color: #E2E8F0;
+      border-radius: 12px; padding: 12px; margin-bottom: 12px; font-size: 13px; color: #E2E8F0;
+    }
+    .spam-tip {
+      background: #271A06; border: 1px solid rgba(245, 158, 11, 0.45);
+      border-radius: 12px; padding: 10px 12px; margin-bottom: 14px; font-size: 13px; color: #FDE68A;
     }
     label { display: block; font-size: 13px; font-weight: 600; margin: 10px 0 6px; color: #CBD5E1; }
     input {
@@ -426,6 +430,9 @@ class AuthPhoneHandoffServer(
       <div id="googleHint" class="hint hidden">
         <strong>Existing Google Users:</strong> Previously signed in with Google on another device? Enter your same Gmail address below to email yourself a password-setup link, then come back to the <strong>Sign In</strong> tab to access your existing profiles &amp; data on Fire TV.
       </div>
+      <div id="spamTip" class="spam-tip hidden">
+        <strong>Check your Spam / Junk folder:</strong> Password setup and reset emails often land in Spam or Junk. If you don't see it in your inbox within a minute, check there!
+      </div>
 
       <form id="authForm" onsubmit="submitForm(event)">
         <label for="email">Email Address</label>
@@ -457,6 +464,7 @@ class AuthPhoneHandoffServer(
       const isReset = mode === 'reset_password';
       document.getElementById('passwordGroup').classList.toggle('hidden', isReset);
       document.getElementById('googleHint').classList.toggle('hidden', !isReset);
+      document.getElementById('spamTip').classList.toggle('hidden', !isReset);
       document.getElementById('password').autocomplete = mode === 'create_account' ? 'new-password' : 'current-password';
 
       const submitBtn = document.getElementById('submitBtn');

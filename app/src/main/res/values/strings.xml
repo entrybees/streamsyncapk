@@ -85,7 +85,12 @@
     <string name="auth_forgot_set_password">Forgot / Set Password (Existing Google Users)</string>
     <string name="auth_send_reset_link">Send Password Setup / Reset Link</string>
     <string name="auth_back_to_sign_in">Back to Sign In</string>
-    <string name="auth_existing_google_note">Previously signed in with Google? Enter your same Gmail address to set a password and access your existing profiles and data on Fire TV.</string>
+    <string name="auth_existing_google_note">Previously signed in with Google? Enter your same Gmail address to set a password and access your existing profiles on Fire TV. Tip: check your Spam or Junk folder if the email does not arrive in your inbox.</string>
+    <string name="auth_tv_qr_headline">Scan with your phone to sign in</string>
+    <string name="auth_tv_qr_subtitle">Use your phone keyboard instead of the TV remote — quick, easy, and private over your home Wi-Fi.</string>
+    <string name="auth_use_tv_keyboard">Type with TV Remote Instead</string>
+    <string name="auth_back_to_qr">Back to Phone QR Code</string>
+    <string name="auth_refresh_qr">Refresh QR Code</string>
     <string name="github_update_open_button">Open Download / Update</string>
     <string name="github_update_check_button">Check for Updates</string>
     <string name="github_update_details_button">Release Notes</string>
