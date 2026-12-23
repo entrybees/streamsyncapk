@@ -1,0 +1,565 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidUser(data) {
+      return data.userId is string &&
+             data.userId == request.auth.uid &&
+             data.userId.size() <= 128 &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 80 &&
+             data.email is string &&
+             data.email.size() <= 150;
+    }
+
+    function isValidLiveSportsPrefs(prefs) {
+      return prefs is map &&
+             prefs.keys().hasAll([
+               'enabled', 'selectedSports', 'liveGamesOnly',
+               'includePrimetimeFallback', 'favoriteTeams'
+             ]) &&
+             prefs.keys().hasOnly([
+               'enabled', 'selectedSports', 'liveGamesOnly',
+               'includePrimetimeFallback', 'favoriteTeams'
+             ]) &&
+             prefs.enabled is bool &&
+             prefs.selectedSports is list &&
+             prefs.selectedSports.size() <= 16 &&
+             prefs.liveGamesOnly is bool &&
+             prefs.includePrimetimeFallback is bool &&
+             prefs.favoriteTeams is list &&
+             prefs.favoriteTeams.size() <= 30;
+    }
+
+    function isValidProfile(data) {
+      return data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 30 &&
+             data.avatarColorHex is string &&
+             data.avatarColorHex.size() >= 7 &&
+             data.avatarColorHex.size() <= 9 &&
+             data.avatarIcon is string &&
+             data.avatarIcon.size() >= 1 &&
+             data.avatarIcon.size() <= 30 &&
+             data.pinHash is string &&
+             (data.pinHash.size() == 0 || data.pinHash.size() == 64) &&
+             data.kidsMode is bool &&
+             (!('liveSportsPrefs' in data) || isValidLiveSportsPrefs(data.liveSportsPrefs));
+    }
+
+    function isValidWatchHistory(data) {
+      return data.mediaId is string &&
+             data.mediaId.size() >= 1 &&
+             data.mediaId.size() <= 200 &&
+             data.mediaType in ['movie', 'series'] &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 200 &&
+             data.posterUrl is string &&
+             data.posterUrl.size() <= 1000 &&
+             data.backdropUrl is string &&
+             data.backdropUrl.size() <= 1000 &&
+             data.episodeId is string &&
+             data.episodeId.size() <= 200 &&
+             data.episodeTitle is string &&
+             data.episodeTitle.size() <= 200 &&
+             data.seasonNumber is int &&
+             data.seasonNumber >= 0 &&
+             data.seasonNumber <= 1000 &&
+             data.episodeNumber is int &&
+             data.episodeNumber >= 0 &&
+             data.episodeNumber <= 10000 &&
+             data.positionMs is int &&
+             data.positionMs >= 0 &&
+             data.durationMs is int &&
+             data.durationMs >= 0 &&
+             (!('completed' in data) || data.completed is bool) &&
+             (!('watchedEpisodeIds' in data) || (
+               data.watchedEpisodeIds is list &&
+               data.watchedEpisodeIds.size() <= 2000 &&
+               (data.watchedEpisodeIds.size() == 0 || data.watchedEpisodeIds[0] is string)
+             ));
+    }
+
+    function isValidWatchlistItem(data) {
+      return data.mediaId is string &&
+             data.mediaId.size() >= 1 &&
+             data.mediaId.size() <= 200 &&
+             data.mediaType in ['movie', 'series'] &&
+             data.title is string &&
+             data.title.size() >= 1 &&
+             data.title.size() <= 200 &&
+             data.posterUrl is string &&
+             data.posterUrl.size() <= 1000 &&
+             data.releaseYear is string &&
+             data.releaseYear.size() <= 20;
+    }
+
+    function isValidIptvFavorite(data) {
+      return data.channelKey is string &&
+             data.channelKey.size() >= 1 &&
+             data.channelKey.size() <= 200 &&
+             data.sourceId is string &&
+             data.sourceId.size() >= 1 &&
+             data.sourceId.size() <= 128 &&
+             data.channelName is string &&
+             data.channelName.size() >= 1 &&
+             data.channelName.size() <= 200 &&
+             data.logoUrl is string &&
+             data.logoUrl.size() <= 1000 &&
+             data.streamUrl is string &&
+             data.streamUrl.size() >= 1 &&
+             data.streamUrl.size() <= 2000 &&
+             data.groupTitle is string &&
+             data.groupTitle.size() <= 120;
+    }
+
+    function isValidAddon(data) {
+      return data.addonKey is string &&
+             data.addonKey.size() >= 1 &&
+             data.addonKey.size() <= 200 &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 100 &&
+             data.manifestUrl is string &&
+             data.manifestUrl.size() >= 1 &&
+             data.manifestUrl.size() <= 1500 &&
+             data.description is string &&
+             data.description.size() <= 500 &&
+             data.logoUrl is string &&
+             data.logoUrl.size() <= 1000 &&
+             data.types is list &&
+             data.types.size() <= 20 &&
+             (data.types.size() == 0 || data.types[0] is string) &&
+             data.resources is list &&
+             data.resources.size() <= 20 &&
+             (data.resources.size() == 0 || data.resources[0] is string) &&
+             data.enabled is bool &&
+             data.assignedProfileIds is list &&
+             data.assignedProfileIds.size() <= 20 &&
+             (data.assignedProfileIds.size() == 0 || data.assignedProfileIds[0] is string) &&
+             (!('catalogPlacement' in data) || data.catalogPlacement in ['home', 'discover', 'both']) &&
+             (!('enabledCatalogIds' in data) || (
+               data.enabledCatalogIds is list &&
+               data.enabledCatalogIds.size() <= 50 &&
+               (data.enabledCatalogIds.size() == 0 || data.enabledCatalogIds[0] is string)
+             ));
+    }
+
+    function isValidIptvSource(data) {
+      return data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 80 &&
+             data.sourceType in ['xtream', 'm3u', 'web', 'blackout'] &&
+             data.serverUrl is string &&
+             data.serverUrl.size() <= 1500 &&
+             data.username is string &&
+             data.username.size() <= 200 &&
+             data.password is string &&
+             data.password.size() <= 200 &&
+             data.m3uUrl is string &&
+             data.m3uUrl.size() <= 2000 &&
+             data.epgUrl is string &&
+             data.epgUrl.size() <= 2000 &&
+             (!('serviceId' in data) || (data.serviceId is string && data.serviceId.size() <= 120)) &&
+             data.enabled is bool;
+    }
+
+    function isValidAutoPlayConfig(cfg) {
+      return cfg is map &&
+             cfg.keys().hasAll([
+               'autoPlayEnabled', 'autoFallbackEnabled', 'maxResolution', 'videoFormatPriority',
+               'maxMovieSizeGb', 'maxEpisodeSizeGb', 'remuxPolicy', 'networkBandwidthCapMbps',
+               'networkSafetyMarginPercent', 'bitrateHeadroomMultiplier', 'sustainedBufferingFallbackSec',
+               'audioFormatPriority', 'preferredAudioLanguages', 'excludedAudioLanguages',
+               'unknownAudioLanguagePolicy', 'preferredSubtitleLanguage', 'subtitleMode',
+               'preferSubtitlesMatchingAudio'
+             ]) &&
+             cfg.keys().hasOnly([
+               'autoPlayEnabled', 'autoFallbackEnabled', 'maxResolution', 'videoFormatPriority',
+               'maxMovieSizeGb', 'maxEpisodeSizeGb', 'remuxPolicy', 'networkBandwidthCapMbps',
+               'networkSafetyMarginPercent', 'bitrateHeadroomMultiplier', 'sustainedBufferingFallbackSec',
+               'audioFormatPriority', 'preferredAudioLanguages', 'excludedAudioLanguages',
+               'unknownAudioLanguagePolicy', 'preferredSubtitleLanguage', 'subtitleMode',
+               'preferSubtitlesMatchingAudio'
+             ]) &&
+             cfg.autoPlayEnabled is bool &&
+             cfg.autoFallbackEnabled is bool &&
+             cfg.maxResolution in ['UHD_4K', 'FHD_1080P', 'HD_720P', 'SD_480P'] &&
+             cfg.videoFormatPriority is list &&
+             cfg.videoFormatPriority.size() >= 1 &&
+             cfg.videoFormatPriority.size() <= 8 &&
+             cfg.videoFormatPriority[0] is string &&
+             cfg.maxMovieSizeGb is number &&
+             cfg.maxMovieSizeGb >= 0 &&
+             cfg.maxMovieSizeGb <= 500 &&
+             cfg.maxEpisodeSizeGb is number &&
+             cfg.maxEpisodeSizeGb >= 0 &&
+             cfg.maxEpisodeSizeGb <= 200 &&
+             cfg.remuxPolicy in ['EXCLUDE', 'ALLOW_WITHIN_LIMITS', 'PRIORITIZE_WHEN_SUITABLE'] &&
+             cfg.networkBandwidthCapMbps is number &&
+             cfg.networkBandwidthCapMbps >= 0 &&
+             cfg.networkBandwidthCapMbps <= 10000 &&
+             cfg.networkSafetyMarginPercent is int &&
+             cfg.networkSafetyMarginPercent >= 5 &&
+             cfg.networkSafetyMarginPercent <= 70 &&
+             cfg.bitrateHeadroomMultiplier is number &&
+             cfg.bitrateHeadroomMultiplier >= 1.0 &&
+             cfg.bitrateHeadroomMultiplier <= 3.0 &&
+             cfg.sustainedBufferingFallbackSec is int &&
+             cfg.sustainedBufferingFallbackSec >= 5 &&
+             cfg.sustainedBufferingFallbackSec <= 45 &&
+             cfg.audioFormatPriority is list &&
+             cfg.audioFormatPriority.size() >= 1 &&
+             cfg.audioFormatPriority.size() <= 10 &&
+             cfg.audioFormatPriority[0] is string &&
+             cfg.preferredAudioLanguages is list &&
+             cfg.preferredAudioLanguages.size() >= 1 &&
+             cfg.preferredAudioLanguages.size() <= 12 &&
+             cfg.preferredAudioLanguages[0] is string &&
+             cfg.excludedAudioLanguages is list &&
+             cfg.excludedAudioLanguages.size() <= 20 &&
+             (cfg.excludedAudioLanguages.size() == 0 || cfg.excludedAudioLanguages[0] is string) &&
+             cfg.unknownAudioLanguagePolicy in ['ALLOW', 'SKIP'] &&
+             cfg.preferredSubtitleLanguage is string &&
+             cfg.preferredSubtitleLanguage.size() >= 1 &&
+             cfg.preferredSubtitleLanguage.size() <= 12 &&
+             cfg.subtitleMode in ['ALWAYS_ON', 'FORCED_ONLY', 'ALWAYS_OFF'] &&
+             cfg.preferSubtitlesMatchingAudio is bool;
+    }
+
+    function isValidHardwareSummary(hw) {
+      return hw is map &&
+             hw.keys().hasAll([
+               'maxDisplayWidth', 'maxDisplayHeight', 'supportsDolbyVision',
+               'supportedDolbyVisionProfiles', 'supportsHdr10', 'supportsHdr10Plus',
+               'supportsHlg', 'supportsHevcHardware', 'supportsAv1Hardware',
+               'supportsVp9Hardware', 'supportedAudioFormats', 'supportsAudioPassthrough',
+               'probedAtMs'
+             ]) &&
+             hw.keys().hasOnly([
+               'maxDisplayWidth', 'maxDisplayHeight', 'supportsDolbyVision',
+               'supportedDolbyVisionProfiles', 'supportsHdr10', 'supportsHdr10Plus',
+               'supportsHlg', 'supportsHevcHardware', 'supportsAv1Hardware',
+               'supportsVp9Hardware', 'supportedAudioFormats', 'supportsAudioPassthrough',
+               'probedAtMs'
+             ]) &&
+             hw.maxDisplayWidth is int &&
+             hw.maxDisplayWidth >= 320 &&
+             hw.maxDisplayWidth <= 15360 &&
+             hw.maxDisplayHeight is int &&
+             hw.maxDisplayHeight >= 240 &&
+             hw.maxDisplayHeight <= 8640 &&
+             hw.supportsDolbyVision is bool &&
+             hw.supportedDolbyVisionProfiles is list &&
+             hw.supportedDolbyVisionProfiles.size() <= 12 &&
+             (hw.supportedDolbyVisionProfiles.size() == 0 || hw.supportedDolbyVisionProfiles[0] is int) &&
+             hw.supportsHdr10 is bool &&
+             hw.supportsHdr10Plus is bool &&
+             hw.supportsHlg is bool &&
+             hw.supportsHevcHardware is bool &&
+             hw.supportsAv1Hardware is bool &&
+             hw.supportsVp9Hardware is bool &&
+             hw.supportedAudioFormats is list &&
+             hw.supportedAudioFormats.size() >= 1 &&
+             hw.supportedAudioFormats.size() <= 12 &&
+             hw.supportedAudioFormats[0] is string &&
+             hw.supportsAudioPassthrough is bool &&
+             hw.probedAtMs is int &&
+             hw.probedAtMs >= 0;
+    }
+
+    function isValidAccountAutoPlayDefaults(data) {
+      return isValidAutoPlayConfig(data.config);
+    }
+
+    function isValidDeviceProfile(data) {
+      return isValidId(data.deviceId) &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 80 &&
+             data.deviceType in ['tv', 'tablet', 'phone'] &&
+             data.measuredSpeedMbps is number &&
+             data.measuredSpeedMbps >= 0 &&
+             data.measuredSpeedMbps <= 100000 &&
+             data.speedMeasuredAtMs is int &&
+             data.speedMeasuredAtMs >= 0 &&
+             isValidHardwareSummary(data.hardwareSummary) &&
+             isValidAutoPlayConfig(data.config) &&
+             data.lastActiveAtMs is int &&
+             data.lastActiveAtMs >= 0;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+                       isValidTimestamp(incoming().createdAt) &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       isValidUser(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUser(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidTimestamp(incoming().updatedAt) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /profiles/{profileId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(profileId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         incoming().keys().hasAll(['name', 'avatarColorHex', 'avatarIcon', 'pinHash', 'kidsMode', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['name', 'avatarColorHex', 'avatarIcon', 'pinHash', 'kidsMode', 'liveSportsPrefs', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidProfile(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         isValidProfile(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarColorHex', 'avatarIcon', 'pinHash', 'kidsMode', 'liveSportsPrefs', 'updatedAt']);
+
+        match /watchHistory/{itemId} {
+          allow list: if isOwner(userId);
+          allow get, delete: if isOwner(userId) && isValidId(profileId) && isValidId(itemId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(profileId) &&
+                           isValidId(itemId) &&
+                           incoming().keys().hasAll([
+                             'mediaId', 'mediaType', 'title', 'posterUrl', 'backdropUrl',
+                             'episodeId', 'episodeTitle', 'seasonNumber', 'episodeNumber',
+                             'positionMs', 'durationMs', 'createdAt', 'updatedAt'
+                           ]) &&
+                           incoming().keys().hasOnly([
+                             'mediaId', 'mediaType', 'title', 'posterUrl', 'backdropUrl',
+                             'episodeId', 'episodeTitle', 'seasonNumber', 'episodeNumber',
+                             'positionMs', 'durationMs', 'completed', 'watchedEpisodeIds',
+                             'createdAt', 'updatedAt'
+                           ]) &&
+                           isValidTimestamp(incoming().createdAt) &&
+                           isValidTimestamp(incoming().updatedAt) &&
+                           isValidWatchHistory(incoming()) &&
+                           exists(/databases/$(database)/documents/users/$(userId)/profiles/$(profileId));
+
+          allow update: if isOwner(userId) &&
+                           isValidId(profileId) &&
+                           isValidId(itemId) &&
+                           isValidWatchHistory(incoming()) &&
+                           incoming().mediaId == existing().mediaId &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidTimestamp(incoming().updatedAt) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'mediaType', 'title', 'posterUrl', 'backdropUrl',
+                             'episodeId', 'episodeTitle', 'seasonNumber', 'episodeNumber',
+                             'positionMs', 'durationMs', 'completed', 'watchedEpisodeIds',
+                             'updatedAt'
+                           ]);
+        }
+
+        match /watchlist/{itemId} {
+          allow list: if isOwner(userId);
+          allow get, delete: if isOwner(userId) && isValidId(profileId) && isValidId(itemId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(profileId) &&
+                           isValidId(itemId) &&
+                           incoming().keys().hasAll(['mediaId', 'mediaType', 'title', 'posterUrl', 'releaseYear', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['mediaId', 'mediaType', 'title', 'posterUrl', 'releaseYear', 'createdAt', 'updatedAt']) &&
+                           isValidTimestamp(incoming().createdAt) &&
+                           isValidTimestamp(incoming().updatedAt) &&
+                           isValidWatchlistItem(incoming()) &&
+                           exists(/databases/$(database)/documents/users/$(userId)/profiles/$(profileId));
+
+          allow update: if isOwner(userId) &&
+                           isValidId(profileId) &&
+                           isValidId(itemId) &&
+                           isValidWatchlistItem(incoming()) &&
+                           incoming().mediaId == existing().mediaId &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidTimestamp(incoming().updatedAt) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'posterUrl', 'releaseYear', 'updatedAt']);
+        }
+
+        match /iptvFavorites/{channelId} {
+          allow list: if isOwner(userId);
+          allow get, delete: if isOwner(userId) && isValidId(profileId) && isValidId(channelId);
+
+          allow create: if isOwner(userId) &&
+                           isValidId(profileId) &&
+                           isValidId(channelId) &&
+                           incoming().keys().hasAll(['channelKey', 'sourceId', 'channelName', 'logoUrl', 'streamUrl', 'groupTitle', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['channelKey', 'sourceId', 'channelName', 'logoUrl', 'streamUrl', 'groupTitle', 'createdAt', 'updatedAt']) &&
+                           isValidTimestamp(incoming().createdAt) &&
+                           isValidTimestamp(incoming().updatedAt) &&
+                           isValidIptvFavorite(incoming()) &&
+                           exists(/databases/$(database)/documents/users/$(userId)/profiles/$(profileId));
+
+          allow update: if isOwner(userId) &&
+                           isValidId(profileId) &&
+                           isValidId(channelId) &&
+                           isValidIptvFavorite(incoming()) &&
+                           incoming().channelKey == existing().channelKey &&
+                           incoming().createdAt == existing().createdAt &&
+                           isValidTimestamp(incoming().updatedAt) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['channelName', 'logoUrl', 'streamUrl', 'groupTitle', 'updatedAt']);
+        }
+      }
+
+      match /addons/{addonId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(addonId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(addonId) &&
+                         incoming().keys().hasAll([
+                           'addonKey', 'name', 'manifestUrl', 'description', 'logoUrl',
+                           'types', 'resources', 'enabled', 'assignedProfileIds', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'addonKey', 'name', 'manifestUrl', 'description', 'logoUrl',
+                           'types', 'resources', 'enabled', 'assignedProfileIds',
+                           'catalogPlacement', 'enabledCatalogIds', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidAddon(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(addonId) &&
+                         isValidAddon(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'manifestUrl', 'description', 'logoUrl',
+                           'types', 'resources', 'enabled', 'assignedProfileIds',
+                           'catalogPlacement', 'enabledCatalogIds', 'updatedAt'
+                         ]);
+      }
+
+      match /iptvSources/{sourceId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(sourceId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(sourceId) &&
+                         incoming().keys().hasAll([
+                           'name', 'sourceType', 'serverUrl', 'username', 'password',
+                           'm3uUrl', 'epgUrl', 'enabled', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'name', 'sourceType', 'serverUrl', 'username', 'password',
+                           'm3uUrl', 'epgUrl', 'serviceId', 'enabled', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidIptvSource(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(sourceId) &&
+                         isValidIptvSource(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'sourceType', 'serverUrl', 'username', 'password',
+                           'm3uUrl', 'epgUrl', 'serviceId', 'enabled', 'updatedAt'
+                         ]);
+      }
+
+      match /settings/{settingId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && settingId == 'accountDefaults';
+
+        allow create: if isOwner(userId) &&
+                         settingId == 'accountDefaults' &&
+                         incoming().keys().hasAll(['config', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['config', 'createdAt', 'updatedAt']) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidAccountAutoPlayDefaults(incoming());
+
+        allow update: if isOwner(userId) &&
+                         settingId == 'accountDefaults' &&
+                         isValidAccountAutoPlayDefaults(incoming()) &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['config', 'updatedAt']);
+      }
+
+      match /devices/{deviceId} {
+        allow list: if isOwner(userId);
+        allow get, delete: if isOwner(userId) && isValidId(deviceId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         incoming().deviceId == deviceId &&
+                         incoming().keys().hasAll([
+                           'deviceId', 'displayName', 'deviceType', 'measuredSpeedMbps',
+                           'speedMeasuredAtMs', 'hardwareSummary', 'config', 'lastActiveAtMs',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'deviceId', 'displayName', 'deviceType', 'measuredSpeedMbps',
+                           'speedMeasuredAtMs', 'hardwareSummary', 'config', 'lastActiveAtMs',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidTimestamp(incoming().createdAt) &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         isValidDeviceProfile(incoming());
+
+        allow update: if isOwner(userId) &&
+                         isValidId(deviceId) &&
+                         isValidDeviceProfile(incoming()) &&
+                         incoming().deviceId == existing().deviceId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidTimestamp(incoming().updatedAt) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'displayName', 'deviceType', 'measuredSpeedMbps',
+                           'speedMeasuredAtMs', 'hardwareSummary', 'config', 'lastActiveAtMs',
+                           'updatedAt'
+                         ]);
+      }
+    }
+  }
+}

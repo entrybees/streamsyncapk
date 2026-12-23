@@ -1,0 +1,217 @@
+{
+  "entities": {
+    "HouseholdUser": {
+      "title": "HouseholdUser",
+      "description": "Root account document for a signed-in Google household.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string", "description": "Household display name" },
+        "email": { "type": "string", "description": "Account email" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["userId", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Individual household member profile with isolated watch history, watchlist, and IPTV favorites.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "description": "Profile name (1-30 chars)" },
+        "avatarColorHex": { "type": "string", "description": "Hex accent color for avatar" },
+        "avatarIcon": { "type": "string", "description": "Avatar icon key" },
+        "pinHash": { "type": "string", "description": "Optional SHA-256 PIN hash (empty if unlocked)" },
+        "kidsMode": { "type": "boolean", "description": "Whether Kids Mode filtering is enabled" },
+        "liveSportsPrefs": {
+          "type": "object",
+          "description": "Optional per-profile Live Sports filtering preferences (enabled, selectedSports, liveGamesOnly, includePrimetimeFallback, favoriteTeams)"
+        },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["name", "avatarColorHex", "avatarIcon", "pinHash", "kidsMode", "createdAt", "updatedAt"]
+    },
+    "WatchHistoryEntry": {
+      "title": "WatchHistoryEntry",
+      "description": "Per-profile playback progress and Continue Watching metadata.",
+      "type": "object",
+      "properties": {
+        "mediaId": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["movie", "series"] },
+        "title": { "type": "string" },
+        "posterUrl": { "type": "string" },
+        "backdropUrl": { "type": "string" },
+        "episodeId": { "type": "string" },
+        "episodeTitle": { "type": "string" },
+        "seasonNumber": { "type": "integer" },
+        "episodeNumber": { "type": "integer" },
+        "positionMs": { "type": "integer" },
+        "durationMs": { "type": "integer" },
+        "completed": { "type": "boolean", "description": "True when a movie has been watched to completion or marked watched" },
+        "watchedEpisodeIds": { "type": "array", "description": "List of completed episode IDs for a TV series" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "mediaId", "mediaType", "title", "posterUrl", "backdropUrl",
+        "episodeId", "episodeTitle", "seasonNumber", "episodeNumber",
+        "positionMs", "durationMs", "createdAt", "updatedAt"
+      ]
+    },
+    "WatchlistEntry": {
+      "title": "WatchlistEntry",
+      "description": "Per-profile saved movie or series in My List.",
+      "type": "object",
+      "properties": {
+        "mediaId": { "type": "string" },
+        "mediaType": { "type": "string", "enum": ["movie", "series"] },
+        "title": { "type": "string" },
+        "posterUrl": { "type": "string" },
+        "releaseYear": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mediaId", "mediaType", "title", "posterUrl", "releaseYear", "createdAt", "updatedAt"]
+    },
+    "IptvFavorite": {
+      "title": "IptvFavorite",
+      "description": "Per-profile pinned IPTV live channel.",
+      "type": "object",
+      "properties": {
+        "channelKey": { "type": "string" },
+        "sourceId": { "type": "string" },
+        "channelName": { "type": "string" },
+        "logoUrl": { "type": "string" },
+        "streamUrl": { "type": "string" },
+        "groupTitle": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["channelKey", "sourceId", "channelName", "logoUrl", "streamUrl", "groupTitle", "createdAt", "updatedAt"]
+    },
+    "StremioAddon": {
+      "title": "StremioAddon",
+      "description": "Installed Stremio HTTP add-on manifest configuration.",
+      "type": "object",
+      "properties": {
+        "addonKey": { "type": "string" },
+        "name": { "type": "string" },
+        "manifestUrl": { "type": "string" },
+        "description": { "type": "string" },
+        "logoUrl": { "type": "string" },
+        "types": { "type": "array" },
+        "resources": { "type": "array" },
+        "enabled": { "type": "boolean" },
+        "assignedProfileIds": { "type": "array" },
+        "catalogPlacement": {
+          "type": "string",
+          "enum": ["home", "discover", "both"],
+          "description": "Where this add-on's catalog rows are displayed (home, discover, or both). Defaults to home."
+        },
+        "enabledCatalogIds": {
+          "type": "array",
+          "description": "Optional allowlist of catalog IDs to display from this add-on. Empty means all catalogs."
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "addonKey", "name", "manifestUrl", "description", "logoUrl",
+        "types", "resources", "enabled", "assignedProfileIds", "createdAt", "updatedAt"
+      ]
+    },
+    "IptvSource": {
+      "title": "IptvSource",
+      "description": "Configured IPTV provider (Xtream Codes, M3U playlist, Web Portal, or Blackout backend).",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "sourceType": { "type": "string", "enum": ["xtream", "m3u", "web", "blackout"] },
+        "serverUrl": { "type": "string" },
+        "username": { "type": "string" },
+        "password": { "type": "string" },
+        "m3uUrl": { "type": "string" },
+        "epgUrl": { "type": "string" },
+        "serviceId": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name", "sourceType", "serverUrl", "username", "password",
+        "m3uUrl", "epgUrl", "enabled", "createdAt", "updatedAt"
+      ]
+    },
+    "AccountAutoPlayDefaults": {
+      "title": "AccountAutoPlayDefaults",
+      "description": "Account-wide Smart AutoPlay default settings inherited by newly registered devices.",
+      "type": "object",
+      "properties": {
+        "config": { "type": "object", "description": "Default Smart AutoPlay configuration map" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["config", "createdAt", "updatedAt"]
+    },
+    "DevicePlaybackProfile": {
+      "title": "DevicePlaybackProfile",
+      "description": "Device-specific independent Smart AutoPlay settings, detected capabilities, and measured speed keyed by stable local deviceId.",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "description": "Stable locally generated device UUID" },
+        "displayName": { "type": "string", "description": "Editable friendly device name (1-50 chars)" },
+        "deviceType": { "type": "string", "enum": ["tv", "phone", "tablet"] },
+        "measuredSpeedMbps": { "type": "number", "description": "Estimated sustainable download throughput in Mbps" },
+        "speedMeasuredAtMs": { "type": "integer", "description": "Epoch millis when speed was last updated" },
+        "hardwareSummary": { "type": "object", "description": "Detected display, HDR/DV, video decoder, and audio passthrough capabilities" },
+        "config": { "type": "object", "description": "Device-specific Smart AutoPlay configuration map" },
+        "lastActiveAtMs": { "type": "integer", "description": "Epoch millis when device was last active" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": [
+        "deviceId", "displayName", "deviceType", "measuredSpeedMbps", "speedMeasuredAtMs",
+        "hardwareSummary", "config", "lastActiveAtMs", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/HouseholdUser" },
+      "description": "Root document for the signed-in Google household."
+    },
+    "/users/{userId}/profiles/{profileId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Household user profiles."
+    },
+    "/users/{userId}/profiles/{profileId}/watchHistory/{itemId}": {
+      "schema": { "$ref": "#/entities/WatchHistoryEntry" },
+      "description": "Continue watching and resume progress scoped to a single profile."
+    },
+    "/users/{userId}/profiles/{profileId}/watchlist/{itemId}": {
+      "schema": { "$ref": "#/entities/WatchlistEntry" },
+      "description": "Saved watchlist items scoped to a single profile."
+    },
+    "/users/{userId}/profiles/{profileId}/iptvFavorites/{channelId}": {
+      "schema": { "$ref": "#/entities/IptvFavorite" },
+      "description": "Favorite IPTV channels scoped to a single profile."
+    },
+    "/users/{userId}/addons/{addonId}": {
+      "schema": { "$ref": "#/entities/StremioAddon" },
+      "description": "Installed Stremio HTTP add-ons for the household."
+    },
+    "/users/{userId}/iptvSources/{sourceId}": {
+      "schema": { "$ref": "#/entities/IptvSource" },
+      "description": "Configured IPTV sources (Xtream Codes / M3U / Blackout) for the household."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/AccountAutoPlayDefaults" },
+      "description": "Account-wide AutoPlay defaults document (accountDefaults)."
+    },
+    "/users/{userId}/devices/{deviceId}": {
+      "schema": { "$ref": "#/entities/DevicePlaybackProfile" },
+      "description": "Independent device-specific Smart AutoPlay settings and capabilities."
+    }
+  }
+}

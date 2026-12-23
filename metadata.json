@@ -1,0 +1,8 @@
+{
+  "name": " StreamSync SideLoad",
+  "description": "Multi-profile Android TV and mobile streaming hub unifying Stremio HTTP add-ons, IPTV live channels, and cloud-synced household watch history.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

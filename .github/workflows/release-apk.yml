@@ -1,0 +1,130 @@
+name: Build & Publish Signed Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag name (e.g. v50.0). Defaults to versionName from app/build.gradle.kts if left blank.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-release-apk:
+    name: Build Signed APK & Publish Release
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Determine release tag
+        id: release_tag
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
+          else
+            VERSION_NAME=$(grep -E 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+            TAG="v${VERSION_NAME:-release}-${GITHUB_RUN_NUMBER}"
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved release tag: ${TAG}"
+
+      - name: Validate signing secrets and decode keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [[ -z "${KEYSTORE_BASE64}" || -z "${KEYSTORE_PASSWORD}" || -z "${KEY_ALIAS}" || -z "${KEY_PASSWORD}" ]]; then
+            echo "::error::Missing one or more required signing secrets (KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD). See SIDELOAD_RELEASE_SETUP.md."
+            exit 1
+          fi
+
+          KEYSTORE_FILE="${RUNNER_TEMP}/release-keystore.jks"
+          printf '%s' "${KEYSTORE_BASE64}" | tr -d '\r\n ' | base64 --decode > "${KEYSTORE_FILE}"
+
+          # app/build.gradle.kts expects keyAlias = "upload". If the user's KEY_ALIAS differs,
+          # rename the alias inside this ephemeral CI copy so assembleRelease signs cleanly.
+          if [[ "${KEY_ALIAS}" != "upload" ]]; then
+            keytool -changealias \
+              -keystore "${KEYSTORE_FILE}" \
+              -storepass "${KEYSTORE_PASSWORD}" \
+              -alias "${KEY_ALIAS}" \
+              -destalias upload \
+              -keypass "${KEY_PASSWORD}"
+          fi
+
+      - name: Ensure gradlew is executable
+        run: chmod +x ./gradlew
+
+      - name: Build signed release APK
+        env:
+          KEYSTORE_PATH: ${{ runner.temp }}/release-keystore.jks
+          STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Prepare release APK asset
+        id: apk_asset
+        env:
+          RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
+        run: |
+          SOURCE_APK="app/build/outputs/apk/release/app-release.apk"
+          if [[ ! -f "${SOURCE_APK}" ]]; then
+            echo "::error::Expected signed release APK not found at ${SOURCE_APK}"
+            exit 1
+          fi
+
+          TARGET_APK="StreamSync-${RELEASE_TAG}.apk"
+          cp "${SOURCE_APK}" "${TARGET_APK}"
+          SHA256=$(sha256sum "${TARGET_APK}" | awk '{print $1}')
+
+          echo "apk_path=${TARGET_APK}" >> "${GITHUB_OUTPUT}"
+          echo "sha256=${SHA256}" >> "${GITHUB_OUTPUT}"
+          ls -lh "${TARGET_APK}"
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release-keystore.jks"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
+          APK_PATH: ${{ steps.apk_asset.outputs.apk_path }}
+          APK_SHA256: ${{ steps.apk_asset.outputs.sha256 }}
+        run: |
+          if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" "${APK_PATH}" --clobber
+          else
+            gh release create "${RELEASE_TAG}" "${APK_PATH}" \
+              --title "StreamSync ${RELEASE_TAG}" \
+              --generate-notes \
+              --notes-start-tag "" \
+              --latest
+          fi
+
+          # Append APK checksum to release notes for verification
+          EXISTING_NOTES=$(gh release view "${RELEASE_TAG}" --json body --jq '.body')
+          UPDATED_NOTES="${EXISTING_NOTES}"$'\n\n'"### Sideload APK Checksum"$'\n'"- **File:** \`${APK_PATH}\`"$'\n'"- **SHA-256:** \`${APK_SHA256}\`"
+          gh release edit "${RELEASE_TAG}" --notes "${UPDATED_NOTES}"

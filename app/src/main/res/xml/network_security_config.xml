@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!--
+        Combines Android's system CA trust store with bundled official modern public root CAs
+        (DigiCert TLS G5, DigiCert G2/G3, Let's Encrypt ISRG X1/X2, Google Trust Services R1-R4,
+        Sectigo/USERTrust, GlobalSign R46/E46) so Fire TV / older Android TV devices validate
+        modern CDN certificates (such as Real-Debrid's DigiCert G5 chain) without disabling TLS verification.
+    -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/modern_public_roots" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
