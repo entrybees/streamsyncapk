@@ -52,11 +52,11 @@ cat keystore.b64
 
 ---
 
-## Step 3: Add the 4 GitHub Repository Secrets
+## Step 3: Add the GitHub Repository Secrets
 
 In your GitHub repository:
 1. Open **Settings → Secrets and variables → Actions**.
-2. Click **New repository secret** and add all 4 secrets:
+2. Click **New repository secret** and add these secrets:
 
 | Secret Name | Value |
 | :--- | :--- |
@@ -64,6 +64,7 @@ In your GitHub repository:
 | `KEYSTORE_PASSWORD` | The keystore password you chose in Step 1 |
 | `KEY_ALIAS` | `upload` *(or whatever `-alias` you used in Step 1)* |
 | `KEY_PASSWORD` | The key password from Step 1 (same as `KEYSTORE_PASSWORD` if you pressed Enter) |
+| `GOOGLE_SERVICES_JSON` | Paste the full contents of your downloaded `google-services.json` *(needed when AI Studio omits `app/google-services.json` from GitHub sync or to keep it out of a public repo)* |
 
 ---
 
