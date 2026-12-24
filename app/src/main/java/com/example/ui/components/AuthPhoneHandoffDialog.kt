@@ -214,7 +214,8 @@ fun EmbeddedAuthPhoneQrCard(
     onSendPasswordReset: suspend (String) -> Result<Unit>,
     onAuthSuccess: () -> Unit,
     onPasswordResetSent: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    qrBoxSize: Dp = 184.dp
 ) {
     val qrState = rememberLivePhoneQrState(
         onEmailSignIn = onEmailSignIn,
@@ -233,9 +234,9 @@ fun EmbeddedAuthPhoneQrCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 24.dp, vertical = 22.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -280,14 +281,14 @@ fun EmbeddedAuthPhoneQrCard(
             } else if (qrState.session == null || qrState.qrBitmap == null) {
                 Box(
                     modifier = Modifier
-                        .size(216.dp)
+                        .size(qrBoxSize)
                         .clip(RoundedCornerShape(18.dp))
                         .background(SlateSurface),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         CircularProgressIndicator(
                             color = CinemaCyan,
@@ -305,7 +306,7 @@ fun EmbeddedAuthPhoneQrCard(
                 AuthQrCodeCard(
                     qrBitmap = qrState.qrBitmap,
                     displayUrl = qrState.session.displayUrl,
-                    qrBoxSize = 220.dp
+                    qrBoxSize = qrBoxSize
                 )
             }
 

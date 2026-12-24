@@ -36,6 +36,9 @@ import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.CalendarViewWeek
 import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.Icon
@@ -88,13 +92,16 @@ import com.example.R
 import com.example.data.model.IptvChannel
 import com.example.data.settings.LiveChannelPreviewStore
 import com.example.data.settings.LiveChannelSnapshot
+import androidx.compose.ui.input.pointer.pointerInput
 import com.example.ui.components.LocalIsTv
 import com.example.ui.components.TvFocusCircleButton
 import com.example.ui.components.noIndicationClickable
+import com.example.ui.playback.LiveTimeshiftUiState
 import com.example.ui.theme.BroadcastAmber
 import com.example.ui.theme.CinemaCyan
 import com.example.ui.theme.ProfilePickerFocusRing
 import java.io.File
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -162,6 +169,13 @@ internal fun formatLiveProgramRemaining(nowMs: Long, endMs: Long): String {
     }
 }
 
+internal fun formatTimeshiftClock(durationMs: Long): String {
+    val totalSec = (durationMs / 1_000L).coerceAtLeast(0L)
+    val mins = totalSec / 60L
+    val secs = totalSec % 60L
+    return String.format(Locale.US, "%d:%02d", mins, secs)
+}
+
 private data class LiveHudActionSpec(
     val id: String,
     val focusRequester: FocusRequester,
@@ -211,6 +225,12 @@ fun LiveTvPlayerHudOverlay(
     recentChannels: List<IptvChannel> = emptyList(),
     channelSnapshots: Map<String, LiveChannelSnapshot> = emptyMap(),
     onSelectRecentChannel: ((IptvChannel) -> Unit)? = null,
+    timeshiftState: LiveTimeshiftUiState = LiveTimeshiftUiState(),
+    timeshiftSeekStepSeconds: Int = 15,
+    onRewindTimeshift: (() -> Unit)? = null,
+    onForwardTimeshift: (() -> Unit)? = null,
+    onJumpToLive: (() -> Unit)? = null,
+    onSeekTimeshiftFraction: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val isTv = LocalIsTv.current
@@ -272,6 +292,9 @@ fun LiveTvPlayerHudOverlay(
     val guideFocus = remember { FocusRequester() }
     val lastChFocus = remember { FocusRequester() }
     val prevChFocus = remember { FocusRequester() }
+    val rewindFocus = remember { FocusRequester() }
+    val forwardFocus = remember { FocusRequester() }
+    val jumpLiveFocus = remember { FocusRequester() }
     val nextChFocus = remember { FocusRequester() }
     val multiViewFocus = remember { FocusRequester() }
     val favFocus = remember { FocusRequester() }
@@ -327,6 +350,21 @@ fun LiveTvPlayerHudOverlay(
                 }
             )
         }
+        if (timeshiftState.isActive && onRewindTimeshift != null) {
+            add(
+                LiveHudActionSpec("timeshift_rewind", rewindFocus) { mod ->
+                    VodHudCircleAction(
+                        icon = Icons.Default.FastRewind,
+                        label = "-${timeshiftSeekStepSeconds}s",
+                        contentDescription = "Rewind $timeshiftSeekStepSeconds seconds",
+                        circleSize = circleSmall,
+                        iconSize = iconSmall,
+                        onClick = onRewindTimeshift,
+                        modifier = mod.testTag("player_live_rewind_button")
+                    )
+                }
+            )
+        }
         add(
             LiveHudActionSpec("play_pause", playPauseFocusRequester) { mod ->
                 VodHudCircleAction(
@@ -341,6 +379,37 @@ fun LiveTvPlayerHudOverlay(
                 )
             }
         )
+        if (timeshiftState.isActive && onForwardTimeshift != null) {
+            add(
+                LiveHudActionSpec("timeshift_forward", forwardFocus) { mod ->
+                    VodHudCircleAction(
+                        icon = Icons.Default.FastForward,
+                        label = "+${timeshiftSeekStepSeconds}s",
+                        contentDescription = "Fast forward $timeshiftSeekStepSeconds seconds",
+                        circleSize = circleSmall,
+                        iconSize = iconSmall,
+                        onClick = onForwardTimeshift,
+                        modifier = mod.testTag("player_live_forward_button")
+                    )
+                }
+            )
+        }
+        if (timeshiftState.isActive && timeshiftState.isBehindLive && onJumpToLive != null) {
+            add(
+                LiveHudActionSpec("timeshift_go_live", jumpLiveFocus) { mod ->
+                    VodHudCircleAction(
+                        icon = Icons.Default.SkipNext,
+                        label = stringResource(R.string.live_timeshift_go_live),
+                        contentDescription = "Jump to Live",
+                        circleSize = circleSmall,
+                        iconSize = iconSmall + 2.dp,
+                        defaultIconTint = CinemaCyan,
+                        onClick = onJumpToLive,
+                        modifier = mod.testTag("player_live_jump_live_button")
+                    )
+                }
+            )
+        }
         if (canZapChannels && onNextChannel != null) {
             add(
                 LiveHudActionSpec("next_ch", nextChFocus) { mod ->
@@ -555,11 +624,14 @@ fun LiveTvPlayerHudOverlay(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.testTag("live_hud_badges")
                     ) {
-                        // Crisp LIVE badge with luminous indicator dot
+                        // Crisp LIVE or BEHIND LIVE badge with luminous indicator dot
+                        val isBehindLiveBadge = timeshiftState.isActive && timeshiftState.isBehindLive
+                        val liveBadgeAccent = if (isBehindLiveBadge) BroadcastAmber else ProfilePickerFocusRing
                         Surface(
-                            color = Color.White.copy(alpha = 0.14f),
+                            color = if (isBehindLiveBadge) BroadcastAmber.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.14f),
                             shape = RoundedCornerShape(3.dp),
-                            border = BorderStroke(1.2.dp, ProfilePickerFocusRing.copy(alpha = 0.9f))
+                            border = BorderStroke(1.2.dp, liveBadgeAccent.copy(alpha = 0.92f)),
+                            modifier = Modifier.testTag("live_hud_timeshift_badge")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -570,10 +642,14 @@ fun LiveTvPlayerHudOverlay(
                                     modifier = Modifier
                                         .size(5.5.dp)
                                         .clip(CircleShape)
-                                        .background(ProfilePickerFocusRing)
+                                        .background(liveBadgeAccent)
                                 )
                                 Text(
-                                    text = "LIVE",
+                                    text = if (isBehindLiveBadge) {
+                                        "-${formatTimeshiftClock(timeshiftState.behindLiveMs)} ${stringResource(R.string.live_timeshift_behind_live_suffix)}"
+                                    } else {
+                                        "LIVE"
+                                    },
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
@@ -582,6 +658,21 @@ fun LiveTvPlayerHudOverlay(
                                     color = Color.White
                                 )
                             }
+                        }
+
+                        if (timeshiftState.isActive && timeshiftState.bufferedDurationMs >= 5_000L) {
+                            OutlinedTechBadge(
+                                text = "BUFFER ${formatTimeshiftClock(timeshiftState.bufferedDurationMs)}",
+                                borderColor = CinemaCyan.copy(alpha = 0.72f),
+                                textColor = Color.White.copy(alpha = 0.94f),
+                                containerColor = CinemaCyan.copy(alpha = 0.14f)
+                            )
+                        } else if (!timeshiftState.statusNote.isNullOrBlank()) {
+                            OutlinedTechBadge(
+                                text = timeshiftState.statusNote.uppercase(),
+                                borderColor = BroadcastAmber.copy(alpha = 0.65f),
+                                textColor = Color.White.copy(alpha = 0.88f)
+                            )
                         }
 
                         if (channel != null && channel.channelNumber > 0) {
@@ -633,6 +724,14 @@ fun LiveTvPlayerHudOverlay(
                     )
                 }
 
+                if (timeshiftState.isActive && timeshiftState.bufferedDurationMs >= 3_000L) {
+                    LiveTimeshiftBufferStrip(
+                        timeshiftState = timeshiftState,
+                        isTv = isTv,
+                        onSeekFraction = onSeekTimeshiftFraction
+                    )
+                }
+
                 LiveProgramProgressStrip(
                     nowProgramTitle = nowProgramTitle,
                     clockWindowText = clockWindowText,
@@ -645,33 +744,30 @@ fun LiveTvPlayerHudOverlay(
                 )
 
                 if (isTv) {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        if (leftActions.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier.align(Alignment.CenterStart),
-                                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                leftActions.forEach { RenderAction(it) }
-                            }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            leftActions.forEach { RenderAction(it) }
                         }
 
                         Row(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalArrangement = Arrangement.spacedBy(26.dp),
+                            horizontalArrangement = Arrangement.spacedBy(if (timeshiftState.isActive) 16.dp else 24.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             centerActions.forEach { RenderAction(it) }
                         }
 
-                        if (rightActions.isNotEmpty()) {
-                            Row(
-                                modifier = Modifier.align(Alignment.CenterEnd),
-                                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                rightActions.forEach { RenderAction(it) }
-                            }
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            rightActions.forEach { RenderAction(it) }
                         }
                     }
                 } else {
@@ -687,6 +783,118 @@ fun LiveTvPlayerHudOverlay(
                 }
             }
         }
+    }
+}
+
+/**
+ * Compact rolling timeshift scrubber showing how much of the current live channel is buffered
+ * locally and where playback sits relative to the live edge. Supports tap-to-seek on touchscreens.
+ */
+@Composable
+private fun LiveTimeshiftBufferStrip(
+    timeshiftState: LiveTimeshiftUiState,
+    isTv: Boolean,
+    onSeekFraction: ((Float) -> Unit)?
+) {
+    val bufferedMs = timeshiftState.bufferedDurationMs.coerceAtLeast(1_000L)
+    val playheadFraction = if (timeshiftState.isBehindLive) {
+        (timeshiftState.playbackPositionInBufferMs.toFloat() / bufferedMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        1f
+    }
+    val shadowStyle = Shadow(
+        color = Color.Black.copy(alpha = 0.72f),
+        offset = Offset(0f, 1.5f),
+        blurRadius = 6f
+    )
+    val leftLabel = "-${formatTimeshiftClock(bufferedMs)}"
+    val rightLabel = if (timeshiftState.isBehindLive) {
+        "-${formatTimeshiftClock(timeshiftState.behindLiveMs)}"
+    } else {
+        "LIVE"
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("live_timeshift_buffer_bar"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Text(
+            text = leftLabel,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = if (isTv) 12.sp else 11.sp,
+                shadow = shadowStyle
+            ),
+            color = CinemaCyan.copy(alpha = 0.92f),
+            maxLines = 1
+        )
+
+        Canvas(
+            modifier = Modifier
+                .weight(1f)
+                .height(22.dp)
+                .then(
+                    if (onSeekFraction != null) {
+                        Modifier.pointerInput(bufferedMs) {
+                            detectTapGestures { offset ->
+                                if (size.width > 0) {
+                                    onSeekFraction((offset.x / size.width.toFloat()).coerceIn(0f, 1f))
+                                }
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            val trackPx = 4.dp.toPx()
+            val centerY = size.height / 2f
+            val topY = centerY - trackPx / 2f
+            val radius = CornerRadius(trackPx / 2f, trackPx / 2f)
+
+            // Full buffered rewind window in subtle cyan
+            drawRoundRect(
+                color = CinemaCyan.copy(alpha = 0.34f),
+                topLeft = Offset(0f, topY),
+                size = Size(size.width, trackPx),
+                cornerRadius = radius
+            )
+
+            // Played portion up to current playhead
+            val activeWidth = (size.width * playheadFraction).coerceIn(0f, size.width)
+            if (activeWidth > 0f) {
+                drawRoundRect(
+                    color = if (timeshiftState.isBehindLive) BroadcastAmber else CinemaCyan,
+                    topLeft = Offset(0f, topY),
+                    size = Size(activeWidth, trackPx),
+                    cornerRadius = radius
+                )
+            }
+
+            // Crisp playhead marker
+            val thumbRadius = 5.5.dp.toPx()
+            val thumbX = activeWidth.coerceIn(thumbRadius, size.width - thumbRadius)
+            drawCircle(
+                color = Color.White,
+                radius = thumbRadius,
+                center = Offset(thumbX, centerY)
+            )
+        }
+
+        Text(
+            text = rightLabel,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = if (isTv) 12.sp else 11.sp,
+                shadow = shadowStyle
+            ),
+            color = if (timeshiftState.isBehindLive) BroadcastAmber else ProfilePickerFocusRing,
+            maxLines = 1,
+            modifier = Modifier.testTag("live_timeshift_offset_label")
+        )
     }
 }
 

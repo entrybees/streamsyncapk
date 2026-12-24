@@ -450,13 +450,13 @@ private fun MultiViewPane(
     DisposableEffect(lifecycleOwner, exoPlayer) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
                     isAppInBackground = true
                     exoPlayer.volume = 0f
                     exoPlayer.playWhenReady = false
                     exoPlayer.pause()
                 }
-                Lifecycle.Event.ON_START -> {
+                Lifecycle.Event.ON_RESUME -> {
                     if (isAppInBackground) {
                         isAppInBackground = false
                         exoPlayer.volume = if (latestAudioActive) 1.0f else 0.0f

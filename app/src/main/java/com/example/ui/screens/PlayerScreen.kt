@@ -106,6 +106,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
@@ -569,8 +570,14 @@ fun PlayerScreen(
 
             val renderersFactory = DefaultRenderersFactory(context)
                 .setEnableDecoderFallback(true)
+            val audioAttributes = AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build()
             val builder = ExoPlayer.Builder(context, renderersFactory)
                 .setMediaSourceFactory(mediaSourceFactory)
+                .setAudioAttributes(audioAttributes, /* handleAudioFocus= */ true)
+                .setHandleAudioBecomingNoisy(true)
             if (vodBandwidthMeter != null) {
                 builder.setBandwidthMeter(vodBandwidthMeter)
             }
@@ -639,6 +646,8 @@ fun PlayerScreen(
 
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var isPlayerDisposed by remember(playerOwnerKey) { mutableStateOf(false) }
+    var isAppBackgrounded by remember(playerOwnerKey) { mutableStateOf(false) }
+    var progressSavedForBackground by remember(playerOwnerKey) { mutableStateOf(false) }
     var scheduledFallbackForIndex by remember(playbackKey) { mutableIntStateOf(-1) }
 
     // Subtle AutoPlay selection toast when VOD opens via Smart AutoPlay
@@ -680,7 +689,7 @@ fun PlayerScreen(
                         if (resumeAt > 3_000L) {
                             exoPlayer.seekTo(resumeAt)
                         }
-                        exoPlayer.playWhenReady = true
+                        exoPlayer.playWhenReady = !isAppBackgrounded
                         exoPlayer.prepare()
                         seekToastText = outcome.toastMessage
                         seekToastTick++
@@ -1225,7 +1234,7 @@ fun PlayerScreen(
                                         exoPlayer.seekTo(resumePos)
                                     }
                                     exoPlayer.prepare()
-                                    exoPlayer.playWhenReady = switchSnapshot.wasPlaying
+                                    exoPlayer.playWhenReady = switchSnapshot.wasPlaying && !isAppBackgrounded
                                 }.onFailure { err ->
                                     Log.w("PlayerScreen", "Audio recovery restore failed", err)
                                 }
@@ -1256,7 +1265,7 @@ fun PlayerScreen(
                                         exoPlayer.seekTo(resumePos)
                                     }
                                     exoPlayer.prepare()
-                                    exoPlayer.playWhenReady = true
+                                    exoPlayer.playWhenReady = !isAppBackgrounded
                                 }.onFailure { err ->
                                     Log.w("PlayerScreen", "Default audio fallback failed", err)
                                 }
@@ -1630,24 +1639,43 @@ fun PlayerScreen(
         }
     }
 
-    // Pause movies/series and save progress immediately when the user hits Home or backgrounds the app
-    val playerLifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(playerLifecycleOwner, exoPlayer, request.isLive) {
+    // Pause playback immediately on ON_PAUSE/ON_STOP when the user hits Home or backgrounds the app,
+    // observing the host Activity lifecycle directly (matching Live TV) as well as the NavBackStackEntry.
+    val navLifecycleOwner = LocalLifecycleOwner.current
+    val activityLifecycleOwner = remember(context) {
+        context.findActivity() as? androidx.lifecycle.LifecycleOwner
+    }
+    DisposableEffect(navLifecycleOwner, activityLifecycleOwner, exoPlayer, request.isLive, useSharedLiveSession) {
         val observer = LifecycleEventObserver { _, event ->
-            if (!request.isLive && event == Lifecycle.Event.ON_STOP) {
-                runCatching {
-                    val dur = exoPlayer.duration.coerceAtLeast(0L)
-                    if (dur > 0L) {
-                        onSaveProgress(exoPlayer.currentPosition.coerceAtLeast(0L), dur)
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    isAppBackgrounded = true
+                    if (!useSharedLiveSession) {
+                        runCatching {
+                            if (!request.isLive && !progressSavedForBackground) {
+                                val dur = exoPlayer.duration.coerceAtLeast(0L)
+                                if (dur > 0L) {
+                                    onSaveProgress(exoPlayer.currentPosition.coerceAtLeast(0L), dur)
+                                }
+                                progressSavedForBackground = true
+                            }
+                            exoPlayer.playWhenReady = false
+                            exoPlayer.pause()
+                            isPlaying = false
+                        }
                     }
-                    exoPlayer.pause()
-                    isPlaying = false
                 }
+                Lifecycle.Event.ON_RESUME -> {
+                    isAppBackgrounded = false
+                    progressSavedForBackground = false
+                }
+                else -> Unit
             }
         }
-        playerLifecycleOwner.lifecycle.addObserver(observer)
+        val owners = listOfNotNull(activityLifecycleOwner, navLifecycleOwner).distinct()
+        owners.forEach { it.lifecycle.addObserver(observer) }
         onDispose {
-            playerLifecycleOwner.lifecycle.removeObserver(observer)
+            owners.forEach { it.lifecycle.removeObserver(observer) }
         }
     }
 

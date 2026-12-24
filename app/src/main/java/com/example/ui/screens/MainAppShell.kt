@@ -551,12 +551,12 @@ fun MainAppShell(
         livePlaybackSession.setSessionActive(isLiveSessionActive)
     }
 
-    // Pause on app background, resume cleanly when returning to Live TV
+    // Pause on app background (immediately on ON_PAUSE/ON_STOP), resume cleanly when returning to Live TV
     DisposableEffect(lifecycleOwner, livePlaybackSession) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> livePlaybackSession.pauseForBackground()
-                Lifecycle.Event.ON_START -> livePlaybackSession.resumeFromBackground(isLiveSessionActiveState)
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> livePlaybackSession.pauseForBackground()
+                Lifecycle.Event.ON_RESUME -> livePlaybackSession.resumeFromBackground(isLiveSessionActiveState)
                 else -> Unit
             }
         }

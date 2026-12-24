@@ -781,6 +781,10 @@ fun AddonsAndSourcesScreen(
             onSaveIptvXtream = { name, serverUrl, username, password ->
                 onSaveIptvSource(null, name, "xtream", serverUrl, username, password, "", "", "")
             },
+            onSaveIptvBlackout = { name, serverUrl, serviceId, username, password ->
+                onSaveIptvSource(null, name, "blackout", serverUrl, username, password, "", "", serviceId)
+            },
+            onDiscoverBlackoutServices = onDiscoverBlackoutServices,
             onDismiss = {
                 showPhoneHandoffDialog = false
                 phoneConfigureTarget = null

@@ -104,6 +104,7 @@ data class KaiSettings(
     val defaultAspectRatio: PlayerAspectMode = PlayerAspectMode.FIT,
     val preferHighestQualityBadge: Boolean = true,
     val hudAutoHideSeconds: Int = 5,
+    val liveTimeshiftMinutes: Int = 10, // 0 = Off; 5, 10, 20 = Fullscreen Live TV pause & rewind buffer
 
     // Smart Audio & Subtitles
     val preferredAudioLanguage: String = "en",
@@ -169,6 +170,14 @@ class KaiSettingsStore(context: Context) {
             defaultAspectRatio = aspect,
             preferHighestQualityBadge = prefs.getBoolean(KEY_SORT_HIGHEST_QUALITY, true),
             hudAutoHideSeconds = prefs.getInt(KEY_HUD_HIDE_SEC, 5).coerceIn(3, 12),
+            liveTimeshiftMinutes = prefs.getInt(KEY_LIVE_TIMESHIFT_MINUTES, 10).let { raw ->
+                when {
+                    raw <= 0 -> 0
+                    raw <= 5 -> 5
+                    raw <= 10 -> 10
+                    else -> 20
+                }
+            },
             preferredAudioLanguage = prefs.getString(KEY_AUDIO_LANG, "en") ?: "en",
             preferredSubtitleLanguage = prefs.getString(KEY_SUB_LANG, "en") ?: "en",
             subtitlesEnabledByDefault = prefs.getBoolean(KEY_SUBS_DEFAULT, false),
@@ -212,6 +221,7 @@ class KaiSettingsStore(context: Context) {
             .putString(KEY_DEFAULT_ASPECT, s.defaultAspectRatio.name)
             .putBoolean(KEY_SORT_HIGHEST_QUALITY, s.preferHighestQualityBadge)
             .putInt(KEY_HUD_HIDE_SEC, s.hudAutoHideSeconds)
+            .putInt(KEY_LIVE_TIMESHIFT_MINUTES, s.liveTimeshiftMinutes)
             .putString(KEY_AUDIO_LANG, s.preferredAudioLanguage)
             .putString(KEY_SUB_LANG, s.preferredSubtitleLanguage)
             .putBoolean(KEY_SUBS_DEFAULT, s.subtitlesEnabledByDefault)
@@ -243,6 +253,7 @@ class KaiSettingsStore(context: Context) {
         private const val KEY_DEFAULT_ASPECT = "kai_default_aspect"
         private const val KEY_SORT_HIGHEST_QUALITY = "kai_sort_highest_quality"
         private const val KEY_HUD_HIDE_SEC = "kai_hud_hide_sec"
+        private const val KEY_LIVE_TIMESHIFT_MINUTES = "kai_live_timeshift_minutes"
         private const val KEY_AUDIO_LANG = "kai_audio_lang"
         private const val KEY_SUB_LANG = "kai_sub_lang"
         private const val KEY_SUBS_DEFAULT = "kai_subs_default"

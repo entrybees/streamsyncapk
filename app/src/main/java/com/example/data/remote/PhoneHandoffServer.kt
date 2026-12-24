@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -38,6 +39,13 @@ sealed interface PhoneHandoffPayload {
         val username: String,
         val password: String
     ) : PhoneHandoffPayload
+    data class SaveIptvBlackout(
+        val name: String,
+        val serverUrl: String,
+        val serviceId: String,
+        val username: String,
+        val password: String
+    ) : PhoneHandoffPayload
 }
 
 data class PhoneHandoffSession(
@@ -58,6 +66,7 @@ data class PhoneHandoffSession(
  */
 class PhoneHandoffServer(
     private val configureTarget: PhoneConfigureTarget? = null,
+    private val onDiscoverBlackoutServices: (suspend (backendUrl: String) -> Result<List<BlackoutServiceInfo>>)? = null,
     private val onPayloadReceived: (PhoneHandoffPayload) -> Unit
 ) {
     private var serverSocket: ServerSocket? = null
@@ -115,7 +124,7 @@ class PhoneHandoffServer(
         sessionToken = ""
     }
 
-    private fun handleClient(socket: Socket) {
+    private suspend fun handleClient(socket: Socket) {
         socket.use { client ->
             runCatching {
                 client.soTimeout = SOCKET_TIMEOUT_MS
@@ -155,6 +164,9 @@ class PhoneHandoffServer(
                     }
                     request.method == "POST" && request.path == "/api/iptv" -> {
                         handleIptvPost(request.body, output)
+                    }
+                    request.method == "POST" && request.path == "/api/blackout/services" -> {
+                        handleBlackoutServicesPost(request.body, output)
                     }
                     else -> {
                         writeResponse(
@@ -244,7 +256,68 @@ class PhoneHandoffServer(
                 )
                 writeJsonOk(output, "Sent Xtream login to TV!")
             }
+            "blackout" -> {
+                val validatedUrl = BlackoutBackendManager
+                    .normalizeAndValidateBackendUrl(json.optString("serverUrl"))
+                    .getOrNull()
+                val serviceId = json.optString("serviceId").trim()
+                val username = json.optString("username").trim()
+                val password = json.optString("password").trim()
+                if (validatedUrl == null || serviceId.isBlank() || username.isBlank() || password.isBlank()) {
+                    writeJsonError(
+                        output,
+                        "Blackout Backend URL, Service ID, username, and password are all required."
+                    )
+                    return
+                }
+                val resolvedName = json.optString("name").trim().take(60)
+                    .ifBlank { serviceId.take(60) }
+                onPayloadReceived(
+                    PhoneHandoffPayload.SaveIptvBlackout(
+                        name = resolvedName,
+                        serverUrl = validatedUrl,
+                        serviceId = serviceId,
+                        username = username,
+                        password = password
+                    )
+                )
+                writeJsonOk(output, "Sent Blackout IPTV login to TV!")
+            }
             else -> writeJsonError(output, "Unsupported IPTV source mode.")
+        }
+    }
+
+    private suspend fun handleBlackoutServicesPost(body: String, output: OutputStream) {
+        val discover = onDiscoverBlackoutServices
+        if (discover == null) {
+            writeJsonError(output, "Blackout service lookup is unavailable. Enter your Service ID manually.")
+            return
+        }
+        val json = runCatching { JSONObject(body) }.getOrNull()
+        val rawUrl = json?.optString("serverUrl").orEmpty().trim()
+        val validatedUrl = BlackoutBackendManager.normalizeAndValidateBackendUrl(rawUrl)
+            .getOrElse { err ->
+                writeJsonError(output, err.localizedMessage ?: "Enter a valid Blackout Backend URL.")
+                return
+            }
+        val result = discover(validatedUrl)
+        result.onSuccess { services ->
+            val arr = JSONArray()
+            services.forEach { svc ->
+                arr.put(
+                    JSONObject()
+                        .put("id", svc.id)
+                        .put("name", svc.name)
+                        .put("hasGuideFix", svc.hasGuideFix)
+                )
+            }
+            val payload = JSONObject()
+                .put("ok", true)
+                .put("services", arr)
+                .toString()
+            writeResponse(output, "200 OK", "application/json; charset=utf-8", payload)
+        }.onFailure { err ->
+            writeJsonError(output, err.localizedMessage ?: "Could not load services from backend.")
         }
     }
 
@@ -352,7 +425,7 @@ class PhoneHandoffServer(
     }
 
     companion object {
-        private const val SOCKET_TIMEOUT_MS = 5_000
+        private const val SOCKET_TIMEOUT_MS = 15_000
         private const val MAX_HEADER_BYTES = 16 * 1024
         private const val MAX_BODY_BYTES = 64 * 1024
 
@@ -531,6 +604,7 @@ class PhoneHandoffServer(
       <select id="iptvMode" onchange="toggleIptvMode()">
         <option value="m3u">M3U Playlist URL</option>
         <option value="xtream">Xtream Codes Login</option>
+        <option value="blackout">Blackout IPTV</option>
       </select>
       <label for="iptvName">Source Name</label>
       <input id="iptvName" type="text" placeholder="e.g. Living Room IPTV" />
@@ -548,7 +622,24 @@ class PhoneHandoffServer(
         <label for="xtreamPass">Password</label>
         <input id="xtreamPass" type="password" autocomplete="off" />
       </div>
-      <button class="btn" onclick="sendIptv()">Save to TV</button>
+      <div id="iptv-blackout-fields" class="hidden">
+        <label>Blackout Backend Presets</label>
+        <button class="btn secondary" type="button" style="margin-top:4px;padding:10px 12px;font-size:13px;" onclick="selectBlackoutPreset('http://thetexan.blackoutvault.bid')">The Texan (http://thetexan.blackoutvault.bid)</button>
+        <label for="blackoutServer">Blackout Backend URL</label>
+        <input id="blackoutServer" type="url" placeholder="http://thetexan.blackoutvault.bid" autocomplete="off" />
+        <button id="loadBlackoutBtn" class="btn secondary" type="button" onclick="loadBlackoutServices()">Load Services</button>
+        <div id="blackout-service-picker" class="hidden">
+          <label for="blackoutServiceSelect">Select Blackout Service</label>
+          <select id="blackoutServiceSelect" onchange="onBlackoutServicePicked()"></select>
+        </div>
+        <label for="blackoutServiceId">Service ID</label>
+        <input id="blackoutServiceId" type="text" placeholder="Tap Load Services or type Service ID" autocomplete="off" />
+        <label for="blackoutUser">Username</label>
+        <input id="blackoutUser" type="text" autocomplete="off" />
+        <label for="blackoutPass">Password</label>
+        <input id="blackoutPass" type="password" autocomplete="off" />
+      </div>
+      <button class="btn" type="button" onclick="sendIptv()">Save to TV</button>
       <div id="status-iptv" class="status"></div>
     </div>
   </div>
@@ -565,6 +656,75 @@ class PhoneHandoffServer(
       const m = document.getElementById('iptvMode').value;
       document.getElementById('iptv-m3u-fields').classList.toggle('hidden', m !== 'm3u');
       document.getElementById('iptv-xtream-fields').classList.toggle('hidden', m !== 'xtream');
+      document.getElementById('iptv-blackout-fields').classList.toggle('hidden', m !== 'blackout');
+    }
+    function selectBlackoutPreset(url) {
+      document.getElementById('blackoutServer').value = url;
+      loadBlackoutServices();
+    }
+    let blackoutServicesCache = [];
+    async function loadBlackoutServices() {
+      const serverUrl = document.getElementById('blackoutServer').value.trim();
+      if (!serverUrl) {
+        setStatus('iptv', false, 'Enter or choose a Blackout Backend URL first.');
+        return;
+      }
+      const btn = document.getElementById('loadBlackoutBtn');
+      btn.disabled = true;
+      btn.textContent = 'Loading Services...';
+      try {
+        const res = await fetch('/api/blackout/services?token=' + encodeURIComponent(TOKEN), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Session-Token': TOKEN },
+          body: JSON.stringify({ serverUrl: serverUrl })
+        });
+        const data = await res.json();
+        if (!data.ok) {
+          setStatus('iptv', false, data.error || 'Could not load Blackout services.');
+          return;
+        }
+        blackoutServicesCache = data.services || [];
+        const picker = document.getElementById('blackout-service-picker');
+        const sel = document.getElementById('blackoutServiceSelect');
+        sel.innerHTML = '';
+        if (blackoutServicesCache.length === 0) {
+          picker.classList.add('hidden');
+          setStatus('iptv', false, 'No services returned by this backend. You can enter a Service ID manually.');
+          return;
+        }
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = '-- Pick a service --';
+        sel.appendChild(placeholder);
+        blackoutServicesCache.forEach(svc => {
+          const opt = document.createElement('option');
+          opt.value = svc.id;
+          opt.textContent = svc.hasGuideFix ? (svc.name + ' (EPG+)') : svc.name;
+          sel.appendChild(opt);
+        });
+        picker.classList.remove('hidden');
+        if (blackoutServicesCache.length === 1) {
+          sel.value = blackoutServicesCache[0].id;
+          onBlackoutServicePicked();
+        }
+        setStatus('iptv', true, 'Loaded ' + blackoutServicesCache.length + ' service(s). Pick yours below.');
+      } catch (e) {
+        setStatus('iptv', false, 'Connection lost. Make sure the QR screen is still open on your TV.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Load Services';
+      }
+    }
+    function onBlackoutServicePicked() {
+      const sel = document.getElementById('blackoutServiceSelect');
+      const id = sel.value;
+      if (!id) return;
+      document.getElementById('blackoutServiceId').value = id;
+      const match = blackoutServicesCache.find(s => s.id === id);
+      const nameInput = document.getElementById('iptvName');
+      if (match && (!nameInput.value.trim() || blackoutServicesCache.some(s => s.name === nameInput.value.trim()))) {
+        nameInput.value = match.name;
+      }
     }
     function setStatus(id, ok, msg) {
       const el = document.getElementById('status-' + id);
@@ -617,20 +777,32 @@ class PhoneHandoffServer(
     }
     function sendIptv() {
       const mode = document.getElementById('iptvMode').value;
-      const payload = mode === 'm3u'
-        ? {
-            mode: 'm3u',
-            name: document.getElementById('iptvName').value,
-            m3uUrl: document.getElementById('m3uUrl').value,
-            epgUrl: document.getElementById('epgUrl').value
-          }
-        : {
-            mode: 'xtream',
-            name: document.getElementById('iptvName').value,
-            serverUrl: document.getElementById('xtreamServer').value,
-            username: document.getElementById('xtreamUser').value,
-            password: document.getElementById('xtreamPass').value
-          };
+      let payload;
+      if (mode === 'm3u') {
+        payload = {
+          mode: 'm3u',
+          name: document.getElementById('iptvName').value,
+          m3uUrl: document.getElementById('m3uUrl').value,
+          epgUrl: document.getElementById('epgUrl').value
+        };
+      } else if (mode === 'xtream') {
+        payload = {
+          mode: 'xtream',
+          name: document.getElementById('iptvName').value,
+          serverUrl: document.getElementById('xtreamServer').value,
+          username: document.getElementById('xtreamUser').value,
+          password: document.getElementById('xtreamPass').value
+        };
+      } else {
+        payload = {
+          mode: 'blackout',
+          name: document.getElementById('iptvName').value,
+          serverUrl: document.getElementById('blackoutServer').value,
+          serviceId: document.getElementById('blackoutServiceId').value,
+          username: document.getElementById('blackoutUser').value,
+          password: document.getElementById('blackoutPass').value
+        };
+      }
       postJson('/api/iptv', payload, 'iptv', []);
     }
   </script>

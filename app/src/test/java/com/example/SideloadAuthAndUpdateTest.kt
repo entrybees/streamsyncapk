@@ -1,5 +1,6 @@
 package com.example
 
+import androidx.compose.foundation.layout.size
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -7,6 +8,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import com.example.auth.isValidEmailAddress
 import com.example.ui.components.GitHubUpdateBanner
 import com.example.ui.components.GitHubUpdateDialog
@@ -426,5 +428,102 @@ class SideloadAuthAndUpdateTest {
         assertTrue(settingsOpened)
         composeRule.onNodeWithTag("github_update_install_now_button").performClick()
         assertTrue(installClicked)
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w960dp-h540dp-xhdpi")
+    fun authScreen_tvBrandBadgeFitsWithoutTopClippingOn540dpViewport() {
+        composeRule.setContent {
+            StreamSyncTheme {
+                androidx.compose.runtime.CompositionLocalProvider(
+                    com.example.ui.components.LocalIsTv provides true
+                ) {
+                    AuthScreen(
+                        onAuthSuccess = {},
+                        onSkipSignIn = {},
+                        isGooglePlayServicesAvailable = true
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        val badgeNode = composeRule.onNodeWithTag("auth_brand_badge").assertIsDisplayed()
+        val bounds = badgeNode.fetchSemanticsNode().boundsInRoot
+        assertTrue("Expected StreamSync logo top (${bounds.top}) to have safe top margin", bounds.top >= 16f)
+        composeRule.onNodeWithTag("auth_tv_qr_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("google_sign_in_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("auth_use_tv_keyboard_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("skip_sign_in_button").assertIsDisplayed()
+    }
+
+    @Test
+    fun phoneHandoffServer_supportsBlackoutIptvDiscoveryAndSave() = kotlinx.coroutines.runBlocking {
+        var receivedPayload: com.example.data.remote.PhoneHandoffPayload? = null
+        val server = com.example.data.remote.PhoneHandoffServer(
+            onDiscoverBlackoutServices = { backendUrl ->
+                Result.success(
+                    listOf(
+                        com.example.data.remote.BlackoutServiceInfo(
+                            id = "texan_live",
+                            name = "The Texan Live",
+                            directServerUrl = backendUrl,
+                            hasGuideFix = true
+                        )
+                    )
+                )
+            },
+            onPayloadReceived = { receivedPayload = it }
+        )
+
+        val session = server.start(this, explicitHostIp = "127.0.0.1").getOrThrow()
+        val client = okhttp3.OkHttpClient()
+        val mediaType = "application/json; charset=utf-8".toMediaType()
+        try {
+            val pageResp = client.newCall(
+                okhttp3.Request.Builder().url(session.qrUrl).get().build()
+            ).execute()
+            assertEquals(200, pageResp.code)
+            val html = pageResp.body?.string().orEmpty()
+            assertTrue(html.contains("Blackout IPTV"))
+            assertTrue(html.contains("http://thetexan.blackoutvault.bid"))
+            pageResp.close()
+
+            val discoverResp = client.newCall(
+                okhttp3.Request.Builder()
+                    .url("${session.displayUrl}/api/blackout/services")
+                    .header("X-Session-Token", session.token)
+                    .post("""{"serverUrl":"http://thetexan.blackoutvault.bid"}""".toRequestBody(mediaType))
+                    .build()
+            ).execute()
+            assertEquals(200, discoverResp.code)
+            val discoverBody = discoverResp.body?.string().orEmpty()
+            assertTrue(discoverBody.contains("texan_live"))
+            assertTrue(discoverBody.contains("The Texan Live"))
+            discoverResp.close()
+
+            val saveResp = client.newCall(
+                okhttp3.Request.Builder()
+                    .url("${session.displayUrl}/api/iptv")
+                    .header("X-Session-Token", session.token)
+                    .post(
+                        """{"mode":"blackout","name":"The Texan","serverUrl":"http://thetexan.blackoutvault.bid","serviceId":"texan_live","username":"demo","password":"secret"}"""
+                            .toRequestBody(mediaType)
+                    )
+                    .build()
+            ).execute()
+            assertEquals(200, saveResp.code)
+            saveResp.close()
+
+            val blackoutPayload = receivedPayload as? com.example.data.remote.PhoneHandoffPayload.SaveIptvBlackout
+            assertNotNull(blackoutPayload)
+            assertEquals("The Texan", blackoutPayload?.name)
+            assertEquals("http://thetexan.blackoutvault.bid", blackoutPayload?.serverUrl)
+            assertEquals("texan_live", blackoutPayload?.serviceId)
+            assertEquals("demo", blackoutPayload?.username)
+            assertEquals("secret", blackoutPayload?.password)
+        } finally {
+            server.stop()
+        }
     }
 }

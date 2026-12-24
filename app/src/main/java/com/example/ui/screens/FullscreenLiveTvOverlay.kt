@@ -126,6 +126,8 @@ fun FullscreenLiveTvOverlay(
     val isBuffering by livePlaybackSession.isBuffering.collectAsStateWithLifecycle()
     val isPlaying by livePlaybackSession.isPlaying.collectAsStateWithLifecycle()
     val errorMessage by livePlaybackSession.errorMessage.collectAsStateWithLifecycle()
+    val timeshiftState by livePlaybackSession.timeshiftState.collectAsStateWithLifecycle()
+    val timeshiftSeekStepSec = kaiSettings.seekStepSeconds.coerceIn(10, 30)
 
     val openedAtMs = remember { System.currentTimeMillis() }
     var controlsVisible by remember { mutableStateOf(false) }
@@ -203,7 +205,50 @@ fun FullscreenLiveTvOverlay(
             player.playWhenReady = true
             player.play()
         }
+        livePlaybackSession.refreshTimeshiftState()
         bumpControls()
+    }
+
+    val rewindTimeshift: () -> Unit = {
+        if (livePlaybackSession.seekTimeshiftBy(-timeshiftSeekStepSec * 1_000L)) {
+            val behind = livePlaybackSession.timeshiftState.value.behindLiveMs
+            toastText = if (behind > 0L) {
+                "Rewind -${timeshiftSeekStepSec}s  •  -${formatTimeshiftClock(behind)}"
+            } else {
+                "Rewind -${timeshiftSeekStepSec}s"
+            }
+            toastTick++
+            bumpControls()
+        }
+    }
+
+    val forwardTimeshift: () -> Unit = {
+        if (livePlaybackSession.seekTimeshiftBy(timeshiftSeekStepSec * 1_000L)) {
+            val updated = livePlaybackSession.timeshiftState.value
+            toastText = if (updated.isBehindLive) {
+                "Forward +${timeshiftSeekStepSec}s  •  -${formatTimeshiftClock(updated.behindLiveMs)}"
+            } else {
+                "Back to LIVE"
+            }
+            toastTick++
+            bumpControls()
+        }
+    }
+
+    val jumpToLive: () -> Unit = {
+        if (livePlaybackSession.jumpToLive()) {
+            toastText = "Jumped to LIVE"
+            toastTick++
+            bumpControls()
+        }
+    }
+
+    // Keep live timeshift offset & buffered duration ticking smoothly while fullscreen is open
+    LaunchedEffect(channel.channelKey) {
+        while (true) {
+            livePlaybackSession.refreshTimeshiftState()
+            delay(500L)
+        }
     }
 
     // Auto-hide zap banner after 3s
@@ -339,6 +384,37 @@ fun FullscreenLiveTvOverlay(
                             true
                         } else false
                     }
+                    Key.MediaPause -> {
+                        if (errorMessage == null) {
+                            val player = livePlaybackSession.getOrCreatePlayer(kaiSettings.preferredAudioLanguage)
+                            if (player.isPlaying) player.pause()
+                            livePlaybackSession.refreshTimeshiftState()
+                            bumpControls()
+                            true
+                        } else false
+                    }
+                    Key.MediaPlay -> {
+                        if (errorMessage == null) {
+                            val player = livePlaybackSession.getOrCreatePlayer(kaiSettings.preferredAudioLanguage)
+                            player.playWhenReady = true
+                            player.play()
+                            livePlaybackSession.refreshTimeshiftState()
+                            bumpControls()
+                            true
+                        } else false
+                    }
+                    Key.MediaRewind -> {
+                        if (errorMessage == null && timeshiftState.isActive) {
+                            rewindTimeshift()
+                            true
+                        } else false
+                    }
+                    Key.MediaFastForward -> {
+                        if (errorMessage == null && timeshiftState.isActive) {
+                            forwardTimeshift()
+                            true
+                        } else false
+                    }
                     Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
                         if (errorMessage != null) return@onPreviewKeyEvent false
                         // Ignore key repeat right as fullscreen opens from clicking a channel
@@ -415,6 +491,35 @@ fun FullscreenLiveTvOverlay(
                 strokeWidth = 3.dp,
                 modifier = Modifier.align(Alignment.Center)
             )
+        }
+
+        // Subtle persistent pill when paused with Timeshift active and HUD hidden
+        AnimatedVisibility(
+            visible = !isPlaying && !isBuffering && !controlsVisible && !showMiniGuide && errorMessage == null && timeshiftState.isActive,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .safeDrawingPadding()
+                .padding(horizontal = if (isTv) 32.dp else 16.dp, vertical = if (isTv) 22.dp else 12.dp)
+        ) {
+            Surface(
+                color = HomeObsidianCanvas.copy(alpha = 0.84f),
+                shape = RoundedCornerShape(999.dp),
+                border = BorderStroke(1.dp, BroadcastAmber.copy(alpha = 0.8f)),
+                modifier = Modifier.testTag("live_timeshift_paused_pill")
+            ) {
+                Text(
+                    text = if (timeshiftState.behindLiveMs > 0L) {
+                        "PAUSED  •  -${formatTimeshiftClock(timeshiftState.behindLiveMs)} behind live  •  Buffer ${formatTimeshiftClock(timeshiftState.bufferedDurationMs)}"
+                    } else {
+                        "PAUSED  •  BUFFERING LIVE (${formatTimeshiftClock(timeshiftState.bufferedDurationMs)})"
+                    },
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                )
+            }
         }
 
         // Brief toast (aspect ratio or channel lookup feedback)
@@ -547,6 +652,16 @@ fun FullscreenLiveTvOverlay(
                     showZapBanner = true
                     zapBannerTick++
                     onSwitchChannel(selectedChannel)
+                },
+                timeshiftState = timeshiftState,
+                timeshiftSeekStepSeconds = timeshiftSeekStepSec,
+                onRewindTimeshift = rewindTimeshift,
+                onForwardTimeshift = forwardTimeshift,
+                onJumpToLive = jumpToLive,
+                onSeekTimeshiftFraction = { fraction ->
+                    if (livePlaybackSession.seekTimeshiftToFraction(fraction)) {
+                        bumpControls()
+                    }
                 },
                 modifier = Modifier
                     .fillMaxSize()

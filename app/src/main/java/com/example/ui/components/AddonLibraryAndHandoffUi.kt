@@ -87,6 +87,7 @@ import com.example.data.remote.CustomAddonDirectory
 import com.example.data.remote.CustomAddonDirectoryStore
 import com.example.data.remote.PhoneConfigureTarget
 import com.example.data.remote.PhoneHandoffPayload
+import com.example.data.remote.BlackoutServiceInfo
 import com.example.data.remote.PhoneHandoffServer
 import com.example.data.remote.PhoneHandoffSession
 import com.example.data.remote.StremioAddonClient
@@ -133,6 +134,8 @@ fun PhoneHandoffDialog(
     onAddCustomDirectory: (name: String, url: String) -> Unit,
     onSaveIptvM3u: (name: String, m3uUrl: String, epgUrl: String) -> Unit,
     onSaveIptvXtream: (name: String, serverUrl: String, username: String, password: String) -> Unit,
+    onSaveIptvBlackout: (name: String, serverUrl: String, serviceId: String, username: String, password: String) -> Unit = { _, _, _, _, _ -> },
+    onDiscoverBlackoutServices: (suspend (backendUrl: String) -> Result<List<BlackoutServiceInfo>>)? = null,
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -144,6 +147,7 @@ fun PhoneHandoffDialog(
     DisposableEffect(configureTarget) {
         val server = PhoneHandoffServer(
             configureTarget = configureTarget,
+            onDiscoverBlackoutServices = onDiscoverBlackoutServices,
             onPayloadReceived = { payload ->
                 scope.launch(Dispatchers.Main) {
                     when (payload) {
@@ -166,6 +170,16 @@ fun PhoneHandoffDialog(
                             onSaveIptvXtream(
                                 payload.name,
                                 payload.serverUrl,
+                                payload.username,
+                                payload.password
+                            )
+                        }
+                        is PhoneHandoffPayload.SaveIptvBlackout -> {
+                            receivedEvents.add(0, "Saved Blackout IPTV: ${payload.name}")
+                            onSaveIptvBlackout(
+                                payload.name,
+                                payload.serverUrl,
+                                payload.serviceId,
                                 payload.username,
                                 payload.password
                             )

@@ -407,7 +407,13 @@ fun LiveTvScreen(
     // - Instant 0ms tune when entering fullscreen or zapping in fullscreen (no-op if already previewing!)
     // - Smooth 220ms debounce while rapid D-pad scrolling in the guide
     val shouldRunVideo = isRouteActive && activeVideoChannel != null && (iptvPrefs.showLivePreview || isFullscreen)
-    LaunchedEffect(activeVideoChannel?.channelKey, activeVideoChannel?.streamUrl, isFullscreen, shouldRunVideo) {
+    LaunchedEffect(
+        activeVideoChannel?.channelKey,
+        activeVideoChannel?.streamUrl,
+        isFullscreen,
+        shouldRunVideo,
+        kaiSettings.liveTimeshiftMinutes
+    ) {
         val ch = activeVideoChannel ?: return@LaunchedEffect
         if (!shouldRunVideo || ch.streamUrl.isBlank()) return@LaunchedEffect
         val alreadyTuned = livePlaybackSession.isChannelReady(ch.channelKey, ch.streamUrl)
@@ -420,7 +426,9 @@ fun LiveTvScreen(
             fallbackUrl = ch.fallbackStreamUrl,
             title = ch.name,
             muted = false,
-            preferredAudioLanguage = kaiSettings.preferredAudioLanguage
+            preferredAudioLanguage = kaiSettings.preferredAudioLanguage,
+            enableTimeshift = isFullscreen && kaiSettings.liveTimeshiftMinutes > 0,
+            timeshiftMinutes = kaiSettings.liveTimeshiftMinutes
         )
         // Remember channels actively watched in live preview (after a short dwell so rapid D-pad scrolling isn't saved)
         if (!isFullscreen && !pendingResumeLastChannel) {

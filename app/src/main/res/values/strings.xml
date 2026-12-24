@@ -89,6 +89,8 @@
     <string name="auth_tv_qr_headline">Scan with your phone to sign in</string>
     <string name="auth_tv_qr_subtitle">Use your phone keyboard instead of the TV remote — quick, easy, and private over your home Wi-Fi.</string>
     <string name="auth_use_tv_keyboard">Type with TV Remote Instead</string>
+    <string name="auth_use_tv_keyboard_short">TV Remote Sign-In</string>
+    <string name="continue_locally_short">Continue Locally</string>
     <string name="auth_back_to_qr">Back to Phone QR Code</string>
     <string name="auth_refresh_qr">Refresh QR Code</string>
     <string name="github_update_open_button">Download &amp; Install</string>
@@ -104,4 +106,9 @@
     <string name="stremio_deeplink_install_button">Install Add-on</string>
     <string name="stremio_deeplink_update_button">Update Add-on</string>
     <string name="stremio_deeplink_pending_sign_in">Add-on link ready — sign in or continue locally to finish installing.</string>
+    <string name="live_timeshift_settings_title">Live TV Pause &amp; Rewind Buffer</string>
+    <string name="live_timeshift_settings_description">Buffers fullscreen Live TV locally on this device so you can pause for a few minutes or rewind using a single stream connection. Clears automatically when switching channels.</string>
+    <string name="live_timeshift_go_live">Go Live</string>
+    <string name="live_timeshift_behind_live_suffix">BEHIND LIVE</string>
+    <string name="live_timeshift_paused_buffering">PAUSED  •  BUFFERING LIVE</string>
 </resources>

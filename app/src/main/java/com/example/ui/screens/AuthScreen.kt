@@ -71,6 +71,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.auth.GoogleSignInButton
@@ -156,7 +157,7 @@ fun AuthScreen(
                 )
             )
             .safeDrawingPadding()
-            .padding(horizontal = if (isTv) 44.dp else 20.dp, vertical = if (isTv) 20.dp else 18.dp),
+            .padding(horizontal = if (isTv) 36.dp else 20.dp, vertical = if (isTv) 14.dp else 18.dp),
         contentAlignment = Alignment.Center
     ) {
         val useWideLayout = isTv || maxWidth >= 700.dp
@@ -164,6 +165,7 @@ fun AuthScreen(
         if (useWideLayout && !showTvManualForm) {
             // TV / WIDE DEFAULT: Instant Phone QR Sign-In — zero text fields, zero accidental keyboard popups
             TvQrFirstAuthLayout(
+                availableHeight = maxHeight,
                 hasPlayServices = hasPlayServices,
                 errorMessage = errorMessage,
                 onErrorMessage = { errorMessage = it },
@@ -332,6 +334,7 @@ fun AuthScreen(
 
 @Composable
 private fun TvQrFirstAuthLayout(
+    availableHeight: Dp,
     hasPlayServices: Boolean,
     errorMessage: String?,
     onErrorMessage: (String) -> Unit,
@@ -344,66 +347,68 @@ private fun TvQrFirstAuthLayout(
     primaryFocusRequester: FocusRequester
 ) {
     val colors = MaterialTheme.colorScheme
+    val compactHeight = availableHeight < 520.dp
+    val qrBoxSize = if (compactHeight) 164.dp else 184.dp
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .widthIn(max = 1020.dp),
-        horizontalArrangement = Arrangement.spacedBy(36.dp),
+        horizontalArrangement = Arrangement.spacedBy(28.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // LEFT COLUMN: Clear phone-scan guide + 2–3 simple D-pad buttons (no text inputs!)
+        // LEFT COLUMN: Clear phone-scan guide + compact D-pad buttons sized to fit 540dp TV screens with zero top clipping
         Column(
             modifier = Modifier
-                .weight(1.08f)
+                .weight(1.10f)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compactHeight) 7.dp else 9.dp),
             horizontalAlignment = Alignment.Start
         ) {
-            StreamSyncBrandBadge()
+            StreamSyncBrandBadge(modifier = Modifier.testTag("auth_brand_badge"))
 
             Text(
                 text = stringResource(R.string.auth_tv_qr_headline),
-                style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                 color = colors.onBackground
             )
 
             Text(
                 text = stringResource(R.string.auth_tv_qr_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant
             )
 
             // Clear bullet breakdown of what scanning the QR code lets you do
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = colors.surface.copy(alpha = 0.85f),
                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "What you can do on your phone:",
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = CinemaCyan
                     )
                     QrCapabilityRow(
                         number = "1",
                         title = "Sign In or Create Account",
-                        detail = "Type your email & password easily on your phone — this TV signs in automatically."
+                        detail = "Type your email & password on your phone — this TV signs in automatically."
                     )
                     QrCapabilityRow(
                         number = "2",
                         title = "Existing Google User? Set a Password",
-                        detail = "Tap Set / Reset on your phone with your same Gmail to keep all existing profiles & data."
+                        detail = "Tap Set / Reset with your same Gmail to keep all existing profiles & data."
                     )
                 }
             }
 
-            SpamAndGoogleTipCard()
+            SpamAndGoogleTipCard(compact = true)
 
             if (!errorMessage.isNullOrBlank()) {
                 Text(
@@ -414,11 +419,9 @@ private fun TvQrFirstAuthLayout(
                 )
             }
 
-            Spacer(modifier = Modifier.height(2.dp))
-
             // Simple, flat D-pad actions (never pops up a keyboard)
             Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (hasPlayServices) {
@@ -430,27 +433,55 @@ private fun TvQrFirstAuthLayout(
                             .fillMaxWidth()
                             .focusRequester(primaryFocusRequester)
                     )
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        TvActionPill(
+                            text = stringResource(R.string.auth_use_tv_keyboard_short),
+                            icon = Icons.Default.Keyboard,
+                            primary = false,
+                            compact = true,
+                            accentColor = CinemaCyan,
+                            onClick = onUseTvRemoteForm,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("auth_use_tv_keyboard_button")
+                        )
+
+                        TvActionPill(
+                            text = stringResource(R.string.continue_locally_short),
+                            primary = false,
+                            compact = true,
+                            onClick = onSkipSignIn,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("skip_sign_in_button")
+                        )
+                    }
+                } else {
+                    TvActionPill(
+                        text = stringResource(R.string.auth_use_tv_keyboard),
+                        icon = Icons.Default.Keyboard,
+                        primary = false,
+                        accentColor = CinemaCyan,
+                        onClick = onUseTvRemoteForm,
+                        modifier = Modifier
+                            .focusRequester(primaryFocusRequester)
+                            .fillMaxWidth()
+                            .testTag("auth_use_tv_keyboard_button")
+                    )
+
+                    TvActionPill(
+                        text = stringResource(R.string.continue_locally),
+                        primary = false,
+                        onClick = onSkipSignIn,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("skip_sign_in_button")
+                    )
                 }
-
-                TvActionPill(
-                    text = stringResource(R.string.auth_use_tv_keyboard),
-                    icon = Icons.Default.Keyboard,
-                    primary = false,
-                    accentColor = CinemaCyan,
-                    onClick = onUseTvRemoteForm,
-                    modifier = (if (!hasPlayServices) Modifier.focusRequester(primaryFocusRequester) else Modifier)
-                        .fillMaxWidth()
-                        .testTag("auth_use_tv_keyboard_button")
-                )
-
-                TvActionPill(
-                    text = stringResource(R.string.continue_locally),
-                    primary = false,
-                    onClick = onSkipSignIn,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("skip_sign_in_button")
-                )
             }
         }
 
@@ -461,7 +492,8 @@ private fun TvQrFirstAuthLayout(
             onSendPasswordReset = onSendPasswordReset,
             onAuthSuccess = onAuthSuccess,
             onPasswordResetSent = { /* Status shown live inside the QR card */ },
-            modifier = Modifier.weight(0.92f)
+            qrBoxSize = qrBoxSize,
+            modifier = Modifier.weight(0.90f)
         )
     }
 }
@@ -504,7 +536,10 @@ private fun QrCapabilityRow(
 }
 
 @Composable
-private fun SpamAndGoogleTipCard(modifier: Modifier = Modifier) {
+private fun SpamAndGoogleTipCard(
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = BroadcastAmber.copy(alpha = 0.12f),
@@ -514,15 +549,18 @@ private fun SpamAndGoogleTipCard(modifier: Modifier = Modifier) {
             .testTag("auth_spam_folder_tip")
     ) {
         Row(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
+            modifier = Modifier.padding(
+                horizontal = if (compact) 10.dp else 12.dp,
+                vertical = if (compact) 7.dp else 9.dp
+            )
         ) {
             Icon(
                 imageVector = Icons.Default.MarkEmailUnread,
                 contentDescription = null,
                 tint = BroadcastAmber,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(16.dp)
             )
             Text(
                 text = "Check your Spam / Junk folder: password setup & reset emails often land there instead of your main inbox.",

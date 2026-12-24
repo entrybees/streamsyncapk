@@ -859,6 +859,25 @@ private fun SettingsCategoryContent(
                     }
                 }
 
+                SettingsGroupCard(
+                    title = stringResource(R.string.live_timeshift_settings_title),
+                    description = stringResource(R.string.live_timeshift_settings_description)
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        listOf(0, 5, 10, 20).forEach { mins ->
+                            TvFilterChip(
+                                label = if (mins == 0) "Off" else "$mins min",
+                                selected = settings.liveTimeshiftMinutes == mins,
+                                onClick = { settingsStore.update { it.copy(liveTimeshiftMinutes = mins) } },
+                                modifier = Modifier.testTag("settings_live_timeshift_$mins")
+                            )
+                        }
+                    }
+                }
+
                 SettingsToggleCard(
                     title = "Prioritize Highest Quality Streams",
                     description = "Automatically sort 4K / HDR / 1080p built-in playable streams to the top of Available Streams.",
