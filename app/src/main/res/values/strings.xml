@@ -96,4 +96,12 @@
     <string name="github_update_details_button">Release Notes</string>
     <string name="github_update_later_button">Later</string>
     <string name="auth_sign_in_from_phone_qr">Sign In / Set Up from Phone (QR)</string>
+    <string name="stremio_deeplink_title">Install Stremio Add-on?</string>
+    <string name="stremio_deeplink_loading">Loading add-on details…</string>
+    <string name="stremio_deeplink_error_title">Could not load add-on</string>
+    <string name="stremio_deeplink_already_installed">Already installed — tapping Update will replace it with this new configuration.</string>
+    <string name="stremio_deeplink_sync_note">Syncs automatically to all TVs signed into your account.</string>
+    <string name="stremio_deeplink_install_button">Install Add-on</string>
+    <string name="stremio_deeplink_update_button">Update Add-on</string>
+    <string name="stremio_deeplink_pending_sign_in">Add-on link ready — sign in or continue locally to finish installing.</string>
 </resources>

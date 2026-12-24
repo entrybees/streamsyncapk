@@ -172,12 +172,13 @@ class PhoneHandoffServer(
     private fun handleAddonPost(body: String, output: OutputStream) {
         val json = runCatching { JSONObject(body) }.getOrNull()
         val rawUrl = json?.optString("url").orEmpty().trim()
-        val validated = AddonDirectoryParser.validateHttpOrStremioUrl(rawUrl)
-        if (validated == null) {
-            writeJsonError(output, "Enter a valid https:// or stremio:// add-on manifest URL.")
+        val normalized = StremioDeepLinkParser.extractFromWebOrStremioUrl(rawUrl)
+            ?: AddonDirectoryParser.validateHttpOrStremioUrl(rawUrl)
+                ?.let { StremioAddonClient.normalizeManifestUrl(it) }
+        if (normalized == null) {
+            writeJsonError(output, "Enter a valid https://, stremio://, or Stremio Web add-on URL.")
             return
         }
-        val normalized = StremioAddonClient.normalizeManifestUrl(validated)
         onPayloadReceived(PhoneHandoffPayload.InstallAddon(normalized))
         writeJsonOk(output, "Sent add-on to TV! Installing now.")
     }
@@ -501,11 +502,16 @@ class PhoneHandoffServer(
 
     <div id="panel-addon" class="card">
       <h2>Install Stremio Add-on</h2>
-      <p class="muted">Paste any <code>https://.../manifest.json</code> or <code>stremio://...</code> link.</p>
-      <label for="addonUrl">Manifest URL</label>
-      <input id="addonUrl" type="url" placeholder="https://example.com/manifest.json" autocomplete="off" />
-      <button class="btn" onclick="sendAddon()">Send to TV</button>
+      <p class="muted">Paste any <code>stremio://...</code>, <code>https://.../manifest.json</code>, or Stremio Web install link.</p>
+      <label for="addonUrl">Add-on Manifest or Install Link</label>
+      <input id="addonUrl" type="url" placeholder="stremio://... or https://example.com/manifest.json" autocomplete="off" />
+      <button class="btn secondary" type="button" onclick="pasteAddonUrl()">Paste from Clipboard</button>
+      <button class="btn" type="button" onclick="sendAddon()">Send to TV</button>
       <div id="status-addon" class="status"></div>
+      <div class="card highlight" style="margin-top:14px;margin-bottom:0;padding:12px;">
+        <div class="badge">TIP &bull; ONE-TAP SYNC</div>
+        <p class="muted" style="margin:0;font-size:13px;">Have StreamSync installed on this Android phone? Tap <strong>Install</strong> on any Stremio add-on configure page in your browser—StreamSync opens automatically and syncs it to your TVs.</p>
+      </div>
     </div>
 
     <div id="panel-directory" class="card hidden">
@@ -581,6 +587,23 @@ class PhoneHandoffServer(
         }
       } catch (e) {
         setStatus(statusId, false, 'Connection lost. Make sure the QR screen is still open on your TV.');
+      }
+    }
+    async function pasteAddonUrl() {
+      try {
+        if (!navigator.clipboard || !navigator.clipboard.readText) {
+          setStatus('addon', false, 'Long-press the text box above and tap Paste.');
+          return;
+        }
+        const text = (await navigator.clipboard.readText() || '').trim();
+        if (!text) {
+          setStatus('addon', false, 'Clipboard is empty.');
+          return;
+        }
+        document.getElementById('addonUrl').value = text;
+        setStatus('addon', true, 'Pasted! Tap Send to TV to install.');
+      } catch (e) {
+        setStatus('addon', false, 'Long-press the text box above and tap Paste.');
       }
     }
     function sendAddon() {

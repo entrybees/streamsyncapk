@@ -766,6 +766,7 @@ fun AddonsAndSourcesScreen(
     if (showPhoneHandoffDialog) {
         PhoneHandoffDialog(
             configureTarget = phoneConfigureTarget,
+            isLocalMode = isLocalMode,
             onInstallAddonUrl = { manifestUrl ->
                 onInstallAddon(manifestUrl, emptyList(), ADDON_PLACEMENT_HOME)
             },
@@ -1514,7 +1515,7 @@ private fun InstallAddonDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "Paste any Stremio add-on manifest URL (for example your configured Torrentio URL, Cinemeta, or custom add-on ending in /manifest.json).",
+                    text = "Paste any Stremio add-on URL (https://.../manifest.json, stremio://, or Stremio Web install link). On Android phones, tapping Install on any Stremio add-on site also opens StreamSync automatically.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1785,6 +1786,41 @@ private fun IptvSourceDialog(
                         )
                     }
                     "blackout" -> {
+                        val blackoutBackendPresets = remember {
+                            listOf(
+                                "The Texan" to "http://thetexan.blackoutvault.bid"
+                            )
+                        }
+                        Text(
+                            text = "Blackout Backend Options:",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = CinemaCyan
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            blackoutBackendPresets.forEach { (presetLabel, presetUrl) ->
+                                val isPresetSelected = serverUrl.trim().trimEnd('/')
+                                    .equals(presetUrl, ignoreCase = true)
+                                FilterChip(
+                                    selected = isPresetSelected,
+                                    onClick = {
+                                        if (!isPresetSelected) {
+                                            discoveredServices = emptyList()
+                                        }
+                                        serverUrl = presetUrl
+                                        errorText = null
+                                        verificationMessage = null
+                                    },
+                                    label = { Text("$presetLabel ($presetUrl)") },
+                                    modifier = Modifier.testTag(
+                                        "blackout_backend_preset_${presetLabel.lowercase().replace(" ", "_")}"
+                                    )
+                                )
+                            }
+                        }
+
                         OutlinedTextField(
                             value = serverUrl,
                             onValueChange = {

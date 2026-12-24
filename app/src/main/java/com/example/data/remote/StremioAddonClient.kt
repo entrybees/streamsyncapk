@@ -505,7 +505,14 @@ class StremioAddonClient(
         fun normalizeManifestUrl(raw: String): String {
             var trimmed = raw.trim()
             if (trimmed.startsWith("stremio://", ignoreCase = true)) {
-                trimmed = "https://" + trimmed.removePrefix("stremio://").removePrefix("STREMIO://")
+                val remainder = trimmed.substring("stremio://".length).trim().trimStart('/')
+                trimmed = if (remainder.startsWith("http://", ignoreCase = true) ||
+                    remainder.startsWith("https://", ignoreCase = true)
+                ) {
+                    remainder
+                } else {
+                    "https://$remainder"
+                }
             } else if (!trimmed.startsWith("http://", ignoreCase = true) &&
                 !trimmed.startsWith("https://", ignoreCase = true)
             ) {

@@ -376,7 +376,11 @@ fun GitHubUpdateDialog(
                                         color = Color.White
                                     )
                                     Text(
-                                        text = "The APK is downloaded! Tap Allow Unknown Apps below, turn ON StreamSync, press Back, and tap Install Update Now.",
+                                        text = if (downloadState.apkFile != null) {
+                                            "The update is already downloaded! Tap Allow Unknown Apps below, turn StreamSync ON, then reopen StreamSync and tap Install Update Now."
+                                        } else {
+                                            "Before downloading, allow StreamSync to install updates once. Tap Allow Unknown Apps below, turn StreamSync ON, then reopen StreamSync and tap Download & Install."
+                                        },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = Color.White.copy(alpha = 0.88f)
                                     )
@@ -494,12 +498,19 @@ fun GitHubUpdateDialog(
                                     .focusRequester(primaryFocusRequester)
                                     .testTag("github_update_allow_unknown_apps_button")
                             )
+                            val readyFile = downloadState.apkFile
                             TvActionPill(
-                                text = "Install Update Now",
-                                icon = Icons.Default.InstallMobile,
+                                text = if (readyFile != null) "Install Update Now" else "Continue Download",
+                                icon = if (readyFile != null) Icons.Default.InstallMobile else Icons.Default.Download,
                                 primary = true,
                                 accentColor = EmeraldSuccess,
-                                onClick = { onInstallReadyApk(downloadState.apkFile) },
+                                onClick = {
+                                    if (readyFile != null) {
+                                        onInstallReadyApk(readyFile)
+                                    } else {
+                                        onOpenDownload(release)
+                                    }
+                                },
                                 modifier = Modifier.testTag("github_update_install_now_button")
                             )
                             TvActionPill(

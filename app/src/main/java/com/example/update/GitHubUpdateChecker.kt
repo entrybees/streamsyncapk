@@ -398,28 +398,25 @@ class GitHubUpdateController(
         val appContext = context.applicationContext
         _showDetailsDialog.value = true
 
-        // If already downloaded for this exact release, jump straight to install/permission step
-        val existingReady = _downloadState.value
-        if (existingReady is ApkDownloadState.ReadyToInstall &&
-            existingReady.release.tagName == release.tagName &&
-            existingReady.apkFile.exists()
-        ) {
-            triggerInstallOrPermission(appContext, release, existingReady.apkFile)
-            return
-        }
-        if (existingReady is ApkDownloadState.NeedsInstallPermission &&
-            existingReady.release.tagName == release.tagName &&
-            existingReady.apkFile.exists()
-        ) {
-            triggerInstallOrPermission(appContext, release, existingReady.apkFile)
-            return
-        }
-
         if (release.apkAssetUrl.isNullOrBlank()) {
             _downloadState.value = ApkDownloadState.Error(
                 release = release,
                 message = "No .apk asset was attached to ${release.displayVersion} on GitHub."
             )
+            return
+        }
+
+        // Check Install Unknown Apps permission BEFORE spending time downloading the APK
+        if (!GitHubApkInstaller.canRequestPackageInstalls(appContext)) {
+            val cached = GitHubApkInstaller.findCachedValidApk(appContext, release)
+            _downloadState.value = ApkDownloadState.NeedsInstallPermission(release, apkFile = cached)
+            return
+        }
+
+        // Reuse an already-downloaded verified APK for this exact release if present on disk
+        val cachedApk = GitHubApkInstaller.findCachedValidApk(appContext, release)
+        if (cachedApk != null) {
+            triggerInstallOrPermission(appContext, release, cachedApk)
             return
         }
 

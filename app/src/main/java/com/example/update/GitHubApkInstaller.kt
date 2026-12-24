@@ -41,7 +41,7 @@ sealed interface ApkDownloadState {
 
     data class NeedsInstallPermission(
         val release: GitHubReleaseInfo,
-        val apkFile: File
+        val apkFile: File? = null
     ) : ApkDownloadState
 
     data class ReadyToInstall(
@@ -94,12 +94,8 @@ object GitHubApkInstaller {
             runCatching { old.delete() }
         }
 
-        val safeTag = release.tagName
-            .replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .take(40)
-            .ifBlank { "latest" }
-        val partFile = File(updatesDir, "streamsync-$safeTag.apk.part")
-        val finalFile = File(updatesDir, "streamsync-$safeTag.apk")
+        val finalFile = expectedApkFile(context, release)
+        val partFile = File(updatesDir, "${finalFile.name}.part")
 
         try {
             val response = executeFollowingTrustedRedirects(
@@ -214,6 +210,25 @@ object GitHubApkInstaller {
             return response
         }
         throw IllegalStateException("Too many redirects while downloading update.")
+    }
+
+    internal fun expectedApkFile(context: Context, release: GitHubReleaseInfo): File {
+        val updatesDir = File(context.cacheDir, UPDATES_SUBDIR)
+        val safeTag = release.tagName
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .take(40)
+            .ifBlank { "latest" }
+        return File(updatesDir, "streamsync-$safeTag.apk")
+    }
+
+    fun findCachedValidApk(context: Context, release: GitHubReleaseInfo): File? {
+        val file = expectedApkFile(context, release)
+        if (!isValidApkArchiveHeader(file)) return null
+        val expectedSize = release.apkSizeBytes
+        if (expectedSize != null && expectedSize > 0L && file.length() != expectedSize) {
+            return null
+        }
+        return file
     }
 
     internal fun isValidApkArchiveHeader(file: File): Boolean {

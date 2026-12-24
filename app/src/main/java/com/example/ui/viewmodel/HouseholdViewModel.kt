@@ -376,7 +376,9 @@ class HouseholdViewModel(
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val manifestResult = addonClient.fetchManifest(rawUrl)
+            val resolvedUrl = com.example.data.remote.StremioDeepLinkParser
+                .extractFromWebOrStremioUrl(rawUrl) ?: rawUrl
+            val manifestResult = addonClient.fetchManifest(resolvedUrl)
             manifestResult.onSuccess { (normalizedUrl, manifest) ->
                 val saveRes = repository.saveAddon(
                     userId = currentUserId,
@@ -397,6 +399,35 @@ class HouseholdViewModel(
                 }
             }.onFailure { err ->
                 _bannerMessage.value = "Could not load manifest: ${err.localizedMessage ?: "Invalid URL"}"
+            }
+            _isBusy.value = false
+        }
+    }
+
+    fun installValidatedStremioAddon(
+        normalizedManifestUrl: String,
+        manifest: com.example.data.model.StremioManifestDto,
+        assignedProfileIds: List<String>,
+        catalogPlacement: String = com.example.data.model.ADDON_PLACEMENT_HOME
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val saveRes = repository.saveAddon(
+                userId = currentUserId,
+                addonKey = manifest.id,
+                name = manifest.name,
+                manifestUrl = normalizedManifestUrl,
+                description = manifest.description,
+                logoUrl = manifest.logo.orEmpty(),
+                types = manifest.types,
+                resources = manifest.extractedResourceNames(),
+                assignedProfileIds = assignedProfileIds,
+                catalogPlacement = catalogPlacement
+            )
+            saveRes.onSuccess {
+                _bannerMessage.value = "Installed ${manifest.name}."
+            }.onFailure { err ->
+                _bannerMessage.value = err.localizedMessage ?: "Failed to save add-on."
             }
             _isBusy.value = false
         }

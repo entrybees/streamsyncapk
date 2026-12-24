@@ -76,6 +76,7 @@ fun WebPortalScreen(
     title: String,
     url: String,
     onExit: () -> Unit,
+    onStremioDeepLink: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -369,6 +370,12 @@ fun WebPortalScreen(
                                     request: WebResourceRequest?
                                 ): Boolean {
                                     val target = request?.url?.toString()
+                                    val stremioManifest = com.example.data.remote.StremioDeepLinkParser
+                                        .extractAddonManifestUrl(target)
+                                    if (!stremioManifest.isNullOrBlank() && onStremioDeepLink != null) {
+                                        onStremioDeepLink(stremioManifest)
+                                        return true
+                                    }
                                     // Allow only http/https navigation inside WebView; block all other schemes
                                     return !WebPortalUrlValidator.isSafeWebNavigationUrl(target)
                                 }

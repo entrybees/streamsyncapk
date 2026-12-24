@@ -109,6 +109,7 @@ import com.example.data.settings.LocalKaiSettings
 import com.example.ui.components.LocalIsTv
 import com.example.ui.components.ProfileAvatarCircle
 import com.example.ui.components.StreamSyncBrandBadge
+import com.example.ui.components.StremioDeepLinkInstallDialog
 import com.example.ui.components.TvCollapsibleSidebar
 import com.example.ui.components.TvSidebarCollapsedWidth
 import com.example.ui.components.TvSidebarNavItem
@@ -185,6 +186,8 @@ fun MainAppShell(
     userEmail: String,
     kaiSettingsStore: KaiSettingsStore,
     isLocalMode: Boolean = false,
+    pendingAddonUrl: String? = null,
+    onConsumePendingAddonUrl: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val householdViewModel: HouseholdViewModel = viewModel(
@@ -420,6 +423,37 @@ fun MainAppShell(
             context = appContextForUpdate,
             scope = shellScope,
             release = release
+        )
+    }
+
+    var localDeepLinkAddonUrl by remember { mutableStateOf<String?>(null) }
+    val activeDeepLinkAddonUrl = pendingAddonUrl ?: localDeepLinkAddonUrl
+    if (!activeDeepLinkAddonUrl.isNullOrBlank()) {
+        val existingAddonsForDialog = (addonsState as? UiState.Success)?.data.orEmpty()
+        val profilesForDialog = (profilesState as? UiState.Success)?.data.orEmpty()
+        StremioDeepLinkInstallDialog(
+            manifestUrl = activeDeepLinkAddonUrl,
+            existingAddons = existingAddonsForDialog,
+            allProfiles = profilesForDialog,
+            isLocalMode = isLocalMode,
+            onConfirmInstall = { normalizedUrl, manifest, assignedProfiles, placement ->
+                householdViewModel.installValidatedStremioAddon(
+                    normalizedManifestUrl = normalizedUrl,
+                    manifest = manifest,
+                    assignedProfileIds = assignedProfiles,
+                    catalogPlacement = placement
+                )
+                if (pendingAddonUrl != null) {
+                    onConsumePendingAddonUrl()
+                }
+                localDeepLinkAddonUrl = null
+            },
+            onDismiss = {
+                if (pendingAddonUrl != null) {
+                    onConsumePendingAddonUrl()
+                }
+                localDeepLinkAddonUrl = null
+            }
         )
     }
 
@@ -1325,7 +1359,10 @@ fun MainAppShell(
                             WebPortalScreen(
                                 title = route.title,
                                 url = route.url,
-                                onExit = { navController.popBackStack() }
+                                onExit = { navController.popBackStack() },
+                                onStremioDeepLink = { manifestUrl ->
+                                    localDeepLinkAddonUrl = manifestUrl
+                                }
                             )
                         }
                     }

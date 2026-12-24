@@ -90,6 +90,7 @@ import com.example.data.remote.PhoneHandoffPayload
 import com.example.data.remote.PhoneHandoffServer
 import com.example.data.remote.PhoneHandoffSession
 import com.example.data.remote.StremioAddonClient
+import com.example.data.remote.StremioDeepLinkParser
 import com.example.ui.theme.CinemaCyan
 import com.example.ui.theme.EmeraldSuccess
 import com.example.ui.theme.ObsidianBackground
@@ -127,6 +128,7 @@ fun generateQrImageBitmap(content: String, sizePx: Int = 512): ImageBitmap? {
 @Composable
 fun PhoneHandoffDialog(
     configureTarget: PhoneConfigureTarget? = null,
+    isLocalMode: Boolean = false,
     onInstallAddonUrl: (String) -> Unit,
     onAddCustomDirectory: (name: String, url: String) -> Unit,
     onSaveIptvM3u: (name: String, m3uUrl: String, epgUrl: String) -> Unit,
@@ -146,7 +148,8 @@ fun PhoneHandoffDialog(
                 scope.launch(Dispatchers.Main) {
                     when (payload) {
                         is PhoneHandoffPayload.InstallAddon -> {
-                            receivedEvents.add(0, "Installing add-on: ${payload.manifestUrl}")
+                            val host = StremioDeepLinkParser.displayHost(payload.manifestUrl)
+                            receivedEvents.add(0, "Installing add-on from $host")
                             onInstallAddonUrl(payload.manifestUrl)
                         }
                         is PhoneHandoffPayload.AddDirectory -> {
@@ -319,6 +322,21 @@ fun PhoneHandoffDialog(
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                             modifier = Modifier.testTag("phone_handoff_url_text")
+                                        )
+                                    }
+                                }
+
+                                if (!isLocalMode) {
+                                    Surface(
+                                        color = CinemaCyan.copy(alpha = 0.10f),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, CinemaCyan.copy(alpha = 0.30f))
+                                    ) {
+                                        Text(
+                                            text = "Tip: With StreamSync on your Android phone, tapping Install (stremio://) on any add-on site installs it directly and syncs straight to this TV.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
                                         )
                                     }
                                 }
