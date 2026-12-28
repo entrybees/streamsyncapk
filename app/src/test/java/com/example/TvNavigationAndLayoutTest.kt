@@ -330,8 +330,10 @@ class TvNavigationAndLayoutTest {
         composeRule.onNodeWithText("FEATURED").assertIsDisplayed()
         composeRule.onNodeWithText("The Odyssey").assertIsDisplayed()
         composeRule.onNodeWithText("After the Trojan War, Odysseus faces a dangerous voyage back to Ithaca.").assertIsDisplayed()
-        composeRule.onNodeWithTag("hero_watch_now_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("hero_details_button").assertIsDisplayed()
+        composeRule.onNodeWithTag("hero_watch_now_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("hero_details_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("hero_prev_slide_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("hero_next_slide_button").assertDoesNotExist()
         composeRule.onNodeWithTag("hero_pagination_dots").assertIsDisplayed()
         composeRule.onNodeWithTag("hero_mylist_button").assertDoesNotExist()
 
@@ -340,9 +342,9 @@ class TvNavigationAndLayoutTest {
         composeRule.onNodeWithText("Guarding Stars").assertDoesNotExist()
         composeRule.onNodeWithText("2025").assertDoesNotExist()
 
-        composeRule.onNodeWithTag("hero_watch_now_button").performClick()
-        composeRule.onNodeWithTag("hero_details_button").performClick()
-        assertEquals(listOf("tt300", "tt300"), openedIds)
+        composeRule.onNodeWithTag("catalog_card_tt300").performClick()
+        composeRule.onNodeWithTag("catalog_card_tt301").performClick()
+        assertEquals(listOf("tt300", "tt301"), openedIds)
     }
 
     @Test

@@ -227,9 +227,8 @@ class HomeAndLivePolishTest {
 
         composeRule.onNodeWithTag("hero_pagination_dots").assertIsDisplayed()
         composeRule.onNodeWithText("Dune: Part Two").assertIsDisplayed()
-        composeRule.onNodeWithTag("hero_next_slide_button").assertIsDisplayed().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("Arrival").assertIsDisplayed()
+        composeRule.onNodeWithTag("hero_next_slide_button").assertDoesNotExist()
+        composeRule.onNodeWithTag("hero_watch_now_button").assertDoesNotExist()
 
         // Slimmed-down New Episodes Ready card stays compact (~60dp tall on TV)
         val newEpBounds = composeRule.onNodeWithTag("new_episode_card_tt_sev").getUnclippedBoundsInRoot()

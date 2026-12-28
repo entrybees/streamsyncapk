@@ -1230,12 +1230,11 @@ private fun HeroSpotlightBanner(
             }
 
             val compactTvHero = bannerHeight < 215.dp
-            val titleSizeSp = if (compactTvHero) 26.sp else 31.sp
-            val topPad = if (compactTvHero) 8.dp else 14.dp
-            val bottomPad = if (compactTvHero) 10.dp else 14.dp
-            val metaGap = if (compactTvHero) 4.dp else 6.dp
-            val ctaGap = if (compactTvHero) 8.dp else 12.dp
-            val synopsisMaxLines = if (bannerHeight < 175.dp) 1 else 2
+            val titleSizeSp = if (compactTvHero) 27.sp else 32.sp
+            val topPad = if (compactTvHero) 10.dp else 16.dp
+            val bottomPad = if (compactTvHero) 10.dp else 16.dp
+            val metaGap = if (compactTvHero) 6.dp else 8.dp
+            val synopsisMaxLines = if (compactTvHero) 2 else 3
 
             Column(
                 verticalArrangement = Arrangement.Center,
@@ -1332,56 +1331,17 @@ private fun HeroSpotlightBanner(
                         )
 
                         if (!displayItem.description.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(if (compactTvHero) 3.dp else 5.dp))
+                            Spacer(modifier = Modifier.height(if (compactTvHero) 5.dp else 7.dp))
                             Text(
                                 text = displayItem.description,
-                                fontSize = if (compactTvHero) 12.5.sp else 13.sp,
-                                lineHeight = if (compactTvHero) 16.sp else 18.sp,
+                                fontSize = if (compactTvHero) 13.sp else 13.5.sp,
+                                lineHeight = if (compactTvHero) 17.5.sp else 19.sp,
                                 color = MutedSlate,
                                 maxLines = synopsisMaxLines,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 460.dp)
+                                modifier = Modifier.widthIn(max = 480.dp)
                             )
                         }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(ctaGap))
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.onFocusChanged { onHeroFocusChanged(it.hasFocus) }
-                ) {
-                    HeroWatchNowButton(
-                        text = stringResource(R.string.home_watch_now),
-                        onClick = onWatchNow,
-                        modifier = watchNowModifier.testTag("hero_watch_now_button")
-                    )
-                    HeroDetailsButton(
-                        text = stringResource(R.string.home_details),
-                        onClick = onPlayDetails,
-                        modifier = detailsModifier.testTag("hero_details_button")
-                    )
-                    if (totalSlides > 1) {
-                        TvFocusCircleButton(
-                            icon = Icons.Default.ChevronLeft,
-                            contentDescription = "Previous spotlight",
-                            size = 34.dp,
-                            iconSize = 18.dp,
-                            defaultContainerColor = Color.White.copy(alpha = 0.10f),
-                            onClick = onPrevSlide,
-                            modifier = Modifier.testTag("hero_prev_slide_button")
-                        )
-                        TvFocusCircleButton(
-                            icon = Icons.Default.ChevronRight,
-                            contentDescription = "Next spotlight",
-                            size = 34.dp,
-                            iconSize = 18.dp,
-                            defaultContainerColor = Color.White.copy(alpha = 0.10f),
-                            onClick = onNextSlide,
-                            modifier = Modifier.testTag("hero_next_slide_button")
-                        )
                     }
                 }
             }
