@@ -91,7 +91,8 @@ object VodDecoderAndBufferPolicy {
 
     /**
      * Creates a VOD [DefaultRenderersFactory] with:
-     * - Asynchronous MediaCodec queueing enabled (reduces 4K/DV frame drops on MediaTek/MStar TVs)
+     * - Decoder fallback enabled (uses Media3's built-in async MediaCodec queueing on API 31+
+     *   without forcing it on older Fire OS / MediaTek OMX codecs that can deadlock)
      * - Optional hardware HEVC HDR10 decoder selector for hybrid Dolby Vision (Profile 7 / 8)
      *   fallback when a device's vendor DV decoder drops frames or when Prefer HDR10 is enabled.
      */
@@ -101,7 +102,6 @@ object VodDecoderAndBufferPolicy {
     ): DefaultRenderersFactory {
         val factory = DefaultRenderersFactory(context)
             .setEnableDecoderFallback(true)
-            .forceEnableMediaCodecAsynchronousQueueing()
 
         if (forceHdr10HevcFallback) {
             factory.setMediaCodecSelector(Hdr10FallbackMediaCodecSelector)

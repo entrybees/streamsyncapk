@@ -255,7 +255,7 @@ fun PlayerScreen(
     var playbackEnded by remember(playbackKey) { mutableStateOf(false) }
     var exitedOnEnd by remember(playbackKey) { mutableStateOf(false) }
     var isExitingVod by remember(playbackKey) { mutableStateOf(false) }
-    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+    val playerViewHolder = remember { arrayOfNulls<PlayerView>(1) }
     val latestAutoPlayNext by rememberUpdatedState(autoPlayNextEnabled)
     var playbackError by remember(playbackKey) { mutableStateOf<String?>(null) }
 
@@ -1880,10 +1880,11 @@ fun PlayerScreen(
                 runCatching { exoPlayer.pause() }
                 runCatching { exoPlayer.clearVideoSurface() }
                 runCatching {
-                    playerViewRef?.let { pv ->
+                    playerViewHolder[0]?.let { pv ->
                         pv.player = null
                         pv.visibility = View.GONE
                     }
+                    playerViewHolder[0] = null
                 }
                 runCatching { exoPlayer.stop() }
             }
@@ -2170,20 +2171,6 @@ fun PlayerScreen(
             }
             .testTag("player_screen")
     ) {
-        DisposableEffect(playerViewRef, useSharedLiveSession) {
-            onDispose {
-                if (useSharedLiveSession) {
-                    playerViewRef?.let {
-                        livePlaybackSession?.detachView(it, LivePlaybackSession.SurfaceOwner.FULLSCREEN)
-                    }
-                } else {
-                    playerViewRef?.let {
-                        runCatching { it.player = null }
-                    }
-                }
-            }
-        }
-
         // Native Media3 video surface + custom Kai subtitle styling
         if (!isExitingVod) {
             AndroidView(
@@ -2203,12 +2190,12 @@ fun PlayerScreen(
                         } else {
                             player = exoPlayer
                         }
-                        playerViewRef = this
+                        playerViewHolder[0] = this
                     }
                 },
                 update = { view ->
                     runCatching {
-                        playerViewRef = view
+                        playerViewHolder[0] = view
                         if (useSharedLiveSession) {
                             livePlaybackSession?.attachView(view, LivePlaybackSession.SurfaceOwner.FULLSCREEN)
                         } else if (!isPlayerDisposed && view.player !== exoPlayer) {
@@ -2216,29 +2203,39 @@ fun PlayerScreen(
                         }
                         view.useController = false
                         view.resizeMode = resizeMode
-                    view.subtitleView?.apply {
-                        setApplyEmbeddedStyles(false)
-                        setApplyEmbeddedFontSizes(false)
-                        setFixedTextSize(
-                            TypedValue.COMPLEX_UNIT_SP,
-                            kaiSettings.subtitleFontSizeSp.coerceIn(10f, 48f)
-                        )
-                        setStyle(
-                            CaptionStyleCompat(
-                                kaiSettings.subtitleColorPreset.argb,
-                                kaiSettings.subtitleBackgroundStyle.bgArgb,
-                                android.graphics.Color.TRANSPARENT,
-                                kaiSettings.subtitleBackgroundStyle.edgeType,
-                                android.graphics.Color.BLACK,
-                                Typeface.DEFAULT_BOLD
+                        view.subtitleView?.apply {
+                            setApplyEmbeddedStyles(false)
+                            setApplyEmbeddedFontSizes(false)
+                            setFixedTextSize(
+                                TypedValue.COMPLEX_UNIT_SP,
+                                kaiSettings.subtitleFontSizeSp.coerceIn(10f, 48f)
                             )
-                        )
+                            setStyle(
+                                CaptionStyleCompat(
+                                    kaiSettings.subtitleColorPreset.argb,
+                                    kaiSettings.subtitleBackgroundStyle.bgArgb,
+                                    android.graphics.Color.TRANSPARENT,
+                                    kaiSettings.subtitleBackgroundStyle.edgeType,
+                                    android.graphics.Color.BLACK,
+                                    Typeface.DEFAULT_BOLD
+                                )
+                            )
+                        }
+                    }.onFailure { err ->
+                        Log.w("PlayerScreen", "PlayerView update failed", err)
                     }
-                }.onFailure { err ->
-                    Log.w("PlayerScreen", "PlayerView update failed", err)
-                }
-            },
-            modifier = Modifier.fillMaxSize()
+                },
+                onRelease = { view ->
+                    if (playerViewHolder[0] === view) {
+                        playerViewHolder[0] = null
+                    }
+                    if (useSharedLiveSession) {
+                        livePlaybackSession?.detachView(view, LivePlaybackSession.SurfaceOwner.FULLSCREEN)
+                    } else {
+                        runCatching { view.player = null }
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
             )
         }
 

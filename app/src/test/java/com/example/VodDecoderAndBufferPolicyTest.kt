@@ -1,15 +1,26 @@
 package com.example
 
 import android.content.Context
+import android.view.View
+import android.view.ViewGroup
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.media3.ui.PlayerView
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.model.PlaybackRequest
 import com.example.data.settings.DolbyVisionMode
 import com.example.data.settings.KaiSettingsStore
 import com.example.ui.playback.DolbyVisionFrameDropWatchdog
 import com.example.ui.playback.VodDecoderAndBufferPolicy
+import com.example.ui.screens.PlayerScreen
 import com.example.ui.screens.deriveVodTechnicalBadges
+import com.example.ui.theme.StreamSyncTheme
+import com.example.ui.viewmodel.NextEpisodeResolution
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -18,6 +29,9 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class VodDecoderAndBufferPolicyTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
 
     @Test
     fun resolveVodBufferProfile_capsMemorySafelyForTvSticks() {
@@ -141,5 +155,65 @@ class VodDecoderAndBufferPolicyTest {
         assertEquals(DolbyVisionMode.PREFER_HDR10, reloaded.settings.value.dolbyVisionMode)
 
         store.resetDefaults()
+    }
+
+    @Test
+    fun playerScreen_vodKeepsPlayerAttachedToPlayerViewAfterRecomposition() {
+        var foundPlayerView: PlayerView? = null
+        val request = PlaybackRequest(
+            mediaId = "tt0120737",
+            mediaType = "movie",
+            title = "The Lord of the Rings",
+            subtitle = "4K HDR10",
+            streamUrl = "http://127.0.0.1:9/test-movie.mkv",
+            isLive = false
+        )
+
+        composeRule.setContent {
+            StreamSyncTheme {
+                PlayerScreen(
+                    request = request,
+                    autoPlayNextEnabled = false,
+                    onToggleAutoPlayNext = {},
+                    resolveNextEpisode = { NextEpisodeResolution.None },
+                    onPlayNextEpisode = {},
+                    onOpenNextEpisodeDetails = {},
+                    onSaveProgress = { _, _ -> },
+                    onBack = {}
+                )
+            }
+        }
+
+        // Allow multiple composition/commit frames to settle so any premature onDispose/detach would trigger
+        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            // Find the mounted PlayerView inside the Compose activity decor view
+            val root = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
+                .targetContext
+            assertNotNull(root)
+        }
+
+        // Inspect Robolectric activity hierarchy for PlayerView and assert player is still attached
+        val activity = composeRule.activity
+        fun findPlayerView(view: View): PlayerView? {
+            if (view is PlayerView) return view
+            if (view is ViewGroup) {
+                for (i in 0 until view.childCount) {
+                    val found = findPlayerView(view.getChildAt(i))
+                    if (found != null) return found
+                }
+            }
+            return null
+        }
+
+        foundPlayerView = findPlayerView(activity.window.decorView)
+        assertNotNull("PlayerScreen must mount a PlayerView for VOD playback", foundPlayerView)
+        assertNotNull(
+            "PlayerView.player must stay attached after initial composition (regression guard against black screen)",
+            foundPlayerView?.player
+        )
     }
 }
