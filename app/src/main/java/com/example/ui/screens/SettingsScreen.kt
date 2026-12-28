@@ -81,6 +81,7 @@ import java.util.Locale
 import com.example.data.model.AutoPlayConfig
 import com.example.data.model.DevicePlaybackProfile
 import com.example.data.model.UserProfile
+import com.example.data.settings.DolbyVisionMode
 import com.example.data.settings.HeroSourceFilter
 import com.example.data.settings.KaiAccentPreset
 import com.example.data.settings.KaiSettings
@@ -873,6 +874,25 @@ private fun SettingsCategoryContent(
                                 selected = settings.liveTimeshiftMinutes == mins,
                                 onClick = { settingsStore.update { it.copy(liveTimeshiftMinutes = mins) } },
                                 modifier = Modifier.testTag("settings_live_timeshift_$mins")
+                            )
+                        }
+                    }
+                }
+
+                SettingsGroupCard(
+                    title = stringResource(R.string.dolby_vision_settings_title),
+                    description = stringResource(R.string.dolby_vision_settings_description)
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        DolbyVisionMode.entries.forEach { mode ->
+                            TvFilterChip(
+                                label = mode.label,
+                                selected = settings.dolbyVisionMode == mode,
+                                onClick = { settingsStore.update { it.copy(dolbyVisionMode = mode) } },
+                                modifier = Modifier.testTag("settings_dv_mode_${mode.name.lowercase()}")
                             )
                         }
                     }

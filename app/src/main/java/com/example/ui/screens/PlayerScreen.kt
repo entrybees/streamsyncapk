@@ -7,6 +7,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.util.Log
 import android.util.TypedValue
+import android.view.View
 import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -140,6 +141,7 @@ import com.example.data.model.IptvChannel
 import com.example.data.model.PlaybackRequest
 import com.example.data.model.SubtitleMode
 import com.example.data.remote.EpisodeTracker
+import com.example.data.settings.DolbyVisionMode
 import com.example.data.settings.LiveChannelPreviewStore
 import com.example.data.settings.LocalKaiSettings
 import com.example.data.settings.PlayerAspectMode
@@ -156,9 +158,11 @@ import com.example.ui.playback.CandidateFallbackController
 import com.example.ui.playback.ContainerAudioPolicyInspector
 import com.example.ui.playback.ContainerAudioTrackDescriptor
 import com.example.ui.playback.ContainerSubtitleTrackDescriptor
+import com.example.ui.playback.DolbyVisionFrameDropWatchdog
 import com.example.ui.playback.FallbackAdvanceResult
 import com.example.ui.playback.LivePlaybackSession
 import com.example.ui.playback.SubtitleTrackDecision
+import com.example.ui.playback.VodDecoderAndBufferPolicy
 import com.example.ui.playback.VodNoticeClipDetector
 import com.example.ui.playback.VodPlaybackHelpers
 import com.example.ui.theme.BroadcastAmber
@@ -250,8 +254,27 @@ fun PlayerScreen(
     var isPlaying by remember(playbackKey) { mutableStateOf(true) }
     var playbackEnded by remember(playbackKey) { mutableStateOf(false) }
     var exitedOnEnd by remember(playbackKey) { mutableStateOf(false) }
+    var isExitingVod by remember(playbackKey) { mutableStateOf(false) }
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
     val latestAutoPlayNext by rememberUpdatedState(autoPlayNextEnabled)
     var playbackError by remember(playbackKey) { mutableStateOf<String?>(null) }
+
+    val initialStreamHint = remember(playbackKey) {
+        val firstCand = request.fallbackCandidates.firstOrNull()
+        "${request.selectionExplanation} ${firstCand?.displayName.orEmpty()} ${firstCand?.detailText.orEmpty()}"
+    }
+    var forceHdr10Fallback by remember(playbackKey, kaiSettings.dolbyVisionMode) {
+        mutableStateOf(
+            !request.isLive &&
+                kaiSettings.dolbyVisionMode == DolbyVisionMode.PREFER_HDR10 &&
+                VodDecoderAndBufferPolicy.hasHdr10BaseLayer(
+                    videoCodecs = null,
+                    streamMetadataHint = initialStreamHint
+                )
+        )
+    }
+    var hdr10ResumeOverrideMs by remember(playbackKey) { mutableLongStateOf(-1L) }
+    val dvFrameDropWatchdog = remember(playbackKey, forceHdr10Fallback) { DolbyVisionFrameDropWatchdog() }
 
     val initialResizeMode = when (kaiSettings.defaultAspectRatio) {
         PlayerAspectMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -504,7 +527,11 @@ fun PlayerScreen(
         }
     }
 
-    val playerOwnerKey = if (useSharedLiveSession) "shared_live_session" else playbackKey
+    val playerOwnerKey = if (useSharedLiveSession) {
+        "shared_live_session"
+    } else {
+        "$playbackKey|hdr10=$forceHdr10Fallback"
+    }
     val vodBandwidthMeter = remember(playerOwnerKey, useSharedLiveSession, request.isLive) {
         if (useSharedLiveSession || request.isLive) {
             null
@@ -548,7 +575,8 @@ fun PlayerScreen(
     }
 
     val vodHttpFactory = remember(playerOwnerKey) {
-        val (initialUa, initialHeaders) = VodPlaybackHelpers.extractUserAgentAndHeaders(request.requestHeaders)
+        val activeHeaders = fallbackController.currentCandidate?.requestHeaders ?: request.requestHeaders
+        val (initialUa, initialHeaders) = VodPlaybackHelpers.extractUserAgentAndHeaders(activeHeaders)
         DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(VodPlaybackHelpers.VOD_CONNECT_TIMEOUT_MS)
@@ -568,8 +596,15 @@ fun PlayerScreen(
             val mediaSourceFactory = DefaultMediaSourceFactory(context)
                 .setDataSourceFactory(vodHttpFactory)
 
-            val renderersFactory = DefaultRenderersFactory(context)
-                .setEnableDecoderFallback(true)
+            val renderersFactory = if (request.isLive) {
+                DefaultRenderersFactory(context)
+                    .setEnableDecoderFallback(true)
+            } else {
+                VodDecoderAndBufferPolicy.buildVodRenderersFactory(
+                    context = context,
+                    forceHdr10HevcFallback = forceHdr10Fallback
+                )
+            }
             val audioAttributes = AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -587,6 +622,8 @@ fun PlayerScreen(
                     .setPrioritizeTimeOverSizeThresholds(true)
                     .build()
                 builder.setLoadControl(fastLiveLoadControl)
+            } else {
+                builder.setLoadControl(VodDecoderAndBufferPolicy.buildVodLoadControl(context))
             }
 
             builder.build().apply {
@@ -623,13 +660,21 @@ fun PlayerScreen(
                     Media3LivePlayback.play(this, request.streamUrl, request.title)
                 } else {
                     runCatching {
-                        setMediaItem(buildVodMediaItem(request.streamUrl))
+                        val activeUrl = fallbackController.currentCandidate?.streamUrl
+                            ?.takeIf { it.isNotBlank() }
+                            ?: request.streamUrl
+                        setMediaItem(buildVodMediaItem(activeUrl))
                         val safeSpeed = kaiSettings.defaultPlaybackSpeed.coerceIn(0.25f, 4.0f)
                         if (safeSpeed != 1.0f) {
                             playbackParameters = PlaybackParameters(safeSpeed)
                         }
-                        if (request.resumePositionMs > 3000L) {
-                            seekTo(request.resumePositionMs)
+                        val resumeAt = if (hdr10ResumeOverrideMs >= 0L) {
+                            hdr10ResumeOverrideMs.also { hdr10ResumeOverrideMs = -1L }
+                        } else {
+                            request.resumePositionMs
+                        }
+                        if (resumeAt > 3000L) {
+                            seekTo(resumeAt)
                         }
                         playWhenReady = true
                         prepare()
@@ -675,6 +720,7 @@ fun PlayerScreen(
                         vodTotalContentBytes = null
                         vodRawMediaContentBytes = null
                         vodVideoDecoderName = ""
+                        dvFrameDropWatchdog.reset()
                         val (nextUa, nextHeaders) = VodPlaybackHelpers.extractUserAgentAndHeaders(
                             outcome.nextCandidate.requestHeaders
                         )
@@ -922,6 +968,7 @@ fun PlayerScreen(
                 runCatching {
                     val parsedAudio = mutableListOf<PlayerTrackOption>()
                     val parsedSubs = mutableListOf<PlayerTrackOption>()
+                    var selectedVideoWidth = 0
                     var selectedVideoHeight = 0
                     var selectedVideoMime: String? = null
                     var selectedVideoCodecs: String? = null
@@ -936,6 +983,7 @@ fun PlayerScreen(
                                 for (i in 0 until group.length) {
                                     val fmt = group.getTrackFormat(i)
                                     if (group.isTrackSelected(i) || selectedVideoHeight == 0) {
+                                        if (fmt.width > 0) selectedVideoWidth = fmt.width
                                         if (fmt.height > 0) selectedVideoHeight = fmt.height
                                         selectedVideoMime = fmt.sampleMimeType
                                         selectedVideoCodecs = fmt.codecs
@@ -1004,15 +1052,36 @@ fun PlayerScreen(
                     if (parsedSubs.isNotEmpty()) hasSubtitles = true
                     if (!request.isLive) {
                         val activeCand = fallbackController.candidates.getOrNull(fallbackController.currentIndex)
+                        val activeHint = "${request.selectionExplanation} ${activeCand?.displayName.orEmpty()} ${activeCand?.detailText.orEmpty()}"
+                        // If Prefer HDR10 is selected and actual codecs confirm a DV Profile 7/8 base layer, switch cleanly
+                        if (!forceHdr10Fallback &&
+                            kaiSettings.dolbyVisionMode == DolbyVisionMode.PREFER_HDR10 &&
+                            selectedVideoDv &&
+                            VodDecoderAndBufferPolicy.hasHdr10BaseLayer(selectedVideoCodecs, activeHint)
+                        ) {
+                            mainHandler.post {
+                                if (!isPlayerDisposed && !isExitingVod && !forceHdr10Fallback) {
+                                    hdr10ResumeOverrideMs = exoPlayer.currentPosition.coerceAtLeast(currentPositionMs)
+                                    vodVideoDecoderName = ""
+                                    forceHdr10Fallback = true
+                                }
+                            }
+                        }
                         vodTechnicalBadges = deriveVodTechnicalBadges(
                             videoHeightPx = selectedVideoHeight,
-                            videoMimeType = selectedVideoMime,
+                            videoWidthPx = selectedVideoWidth,
+                            videoMimeType = if (forceHdr10Fallback && selectedVideoDv) "video/hevc" else selectedVideoMime,
                             videoCodecs = selectedVideoCodecs,
-                            isHdr = selectedVideoHdr,
-                            isDolbyVision = selectedVideoDv,
+                            isHdr = selectedVideoHdr || (forceHdr10Fallback && selectedVideoDv),
+                            isDolbyVision = selectedVideoDv && !forceHdr10Fallback,
                             audioChannelCount = selectedAudioChannels,
                             audioCodecLabel = selectedAudioCodec,
-                            fallbackText = "${request.selectionExplanation} ${activeCand?.displayName.orEmpty()} ${activeCand?.detailText.orEmpty()}"
+                            fallbackText = if (forceHdr10Fallback) {
+                                activeHint.replace("Dolby Vision", "HDR10", ignoreCase = true)
+                                    .replace(Regex("\\bDV\\b", RegexOption.IGNORE_CASE), "HDR10")
+                            } else {
+                                activeHint
+                            }
                         )
 
                         if (fallbackController.hasNextCandidate &&
@@ -1717,6 +1786,44 @@ fun PlayerScreen(
                     if (shouldFallback) {
                         scheduleVodFallback("sustained buffering")
                     }
+
+                    // Smart Dolby Vision -> hardware 4K HDR10 auto-fallback when DV decoder drops heavy frames
+                    if (!forceHdr10Fallback &&
+                        !isExitingVod &&
+                        kaiSettings.dolbyVisionMode == DolbyVisionMode.AUTO
+                    ) {
+                        val counters = exoPlayer.videoDecoderCounters
+                        if (counters != null) {
+                            counters.ensureUpdated()
+                            val vFmt = exoPlayer.videoFormat
+                            val activeCand = fallbackController.candidates.getOrNull(fallbackController.currentIndex)
+                            val metaHint = "${request.selectionExplanation} ${activeCand?.displayName.orEmpty()} ${activeCand?.detailText.orEmpty()}"
+                            val isDvActive = VodDecoderAndBufferPolicy.isUsingDolbyVisionDecoder(
+                                decoderName = vodVideoDecoderName,
+                                videoMimeType = vFmt?.sampleMimeType
+                            )
+                            val hasHdr10Layer = VodDecoderAndBufferPolicy.hasHdr10BaseLayer(
+                                videoCodecs = vFmt?.codecs,
+                                streamMetadataHint = metaHint
+                            )
+                            val shouldSwitchToHdr10 = dvFrameDropWatchdog.onSample(
+                                deltaMs = 400L,
+                                isPlaying = playingNow,
+                                bufferedAheadMs = (buf - pos).coerceAtLeast(0L),
+                                renderedFramesTotal = counters.renderedOutputBufferCount,
+                                droppedFramesTotal = counters.droppedBufferCount,
+                                isDolbyVisionActive = isDvActive,
+                                hasHdr10BaseLayer = hasHdr10Layer
+                            )
+                            if (shouldSwitchToHdr10) {
+                                hdr10ResumeOverrideMs = pos
+                                vodVideoDecoderName = ""
+                                seekToastText = context.getString(R.string.dolby_vision_switched_hdr10_toast)
+                                seekToastTick++
+                                forceHdr10Fallback = true
+                            }
+                        }
+                    }
                 }
                 if (nextEpisode != null && dur > 45_000L && !upNextDismissed) {
                     val remainingMs = dur - pos
@@ -1758,6 +1865,32 @@ fun PlayerScreen(
         }
     }
 
+    // Cleanly detach and hide the video SurfaceView BEFORE navigating back so Dolby Vision / HDR
+    // hardware surfaces on Google TV never leave a frozen movie frame stuck on screen.
+    val exitPlayerCleanly: () -> Unit = {
+        if (!exitedOnEnd) {
+            exitedOnEnd = true
+            if (!request.isLive) {
+                runCatching {
+                    onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+                }
+                isExitingVod = true
+                runCatching { exoPlayer.volume = 0f }
+                runCatching { exoPlayer.playWhenReady = false }
+                runCatching { exoPlayer.pause() }
+                runCatching { exoPlayer.clearVideoSurface() }
+                runCatching {
+                    playerViewRef?.let { pv ->
+                        pv.player = null
+                        pv.visibility = View.GONE
+                    }
+                }
+                runCatching { exoPlayer.stop() }
+            }
+            onBack()
+        }
+    }
+
     // Automatically return to the Movie/Series Detail screen when playback finishes with no Auto-Play Next
     LaunchedEffect(
         playbackEnded,
@@ -1775,8 +1908,7 @@ fun PlayerScreen(
             !exitedOnEnd &&
             (nextEpisode == null || !autoPlayNextEnabled || upNextDismissed)
         if (shouldAutoExit) {
-            exitedOnEnd = true
-            onBack()
+            exitPlayerCleanly()
         }
     }
 
@@ -1804,13 +1936,7 @@ fun PlayerScreen(
                 runCatching { rootFocusRequester.requestFocus() }
             }
             else -> {
-                if (!exitedOnEnd) {
-                    exitedOnEnd = true
-                    if (!request.isLive) {
-                        onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
-                    }
-                    onBack()
-                }
+                exitPlayerCleanly()
             }
         }
     }
@@ -2044,49 +2170,52 @@ fun PlayerScreen(
             }
             .testTag("player_screen")
     ) {
-        var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
-
         DisposableEffect(playerViewRef, useSharedLiveSession) {
             onDispose {
                 if (useSharedLiveSession) {
                     playerViewRef?.let {
                         livePlaybackSession?.detachView(it, LivePlaybackSession.SurfaceOwner.FULLSCREEN)
                     }
+                } else {
+                    playerViewRef?.let {
+                        runCatching { it.player = null }
+                    }
                 }
             }
         }
 
         // Native Media3 video surface + custom Kai subtitle styling
-        AndroidView(
-            factory = { ctx ->
-                PlayerView(ctx).apply {
-                    useController = false
-                    keepScreenOn = true
-                    isFocusable = false
-                    isFocusableInTouchMode = false
-                    setShutterBackgroundColor(android.graphics.Color.BLACK)
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    if (useSharedLiveSession) {
-                        livePlaybackSession?.attachView(this, LivePlaybackSession.SurfaceOwner.FULLSCREEN)
-                    } else {
-                        player = exoPlayer
+        if (!isExitingVod) {
+            AndroidView(
+                factory = { ctx ->
+                    PlayerView(ctx).apply {
+                        useController = false
+                        keepScreenOn = true
+                        isFocusable = false
+                        isFocusableInTouchMode = false
+                        setShutterBackgroundColor(android.graphics.Color.BLACK)
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        if (useSharedLiveSession) {
+                            livePlaybackSession?.attachView(this, LivePlaybackSession.SurfaceOwner.FULLSCREEN)
+                        } else {
+                            player = exoPlayer
+                        }
+                        playerViewRef = this
                     }
-                    playerViewRef = this
-                }
-            },
-            update = { view ->
-                runCatching {
-                    playerViewRef = view
-                    if (useSharedLiveSession) {
-                        livePlaybackSession?.attachView(view, LivePlaybackSession.SurfaceOwner.FULLSCREEN)
-                    } else if (!isPlayerDisposed && view.player !== exoPlayer) {
-                        view.player = exoPlayer
-                    }
-                    view.useController = false
-                    view.resizeMode = resizeMode
+                },
+                update = { view ->
+                    runCatching {
+                        playerViewRef = view
+                        if (useSharedLiveSession) {
+                            livePlaybackSession?.attachView(view, LivePlaybackSession.SurfaceOwner.FULLSCREEN)
+                        } else if (!isPlayerDisposed && view.player !== exoPlayer) {
+                            view.player = exoPlayer
+                        }
+                        view.useController = false
+                        view.resizeMode = resizeMode
                     view.subtitleView?.apply {
                         setApplyEmbeddedStyles(false)
                         setApplyEmbeddedFontSizes(false)
@@ -2110,7 +2239,8 @@ fun PlayerScreen(
                 }
             },
             modifier = Modifier.fillMaxSize()
-        )
+            )
+        }
 
         if (isBuffering && playbackError == null) {
             CircularProgressIndicator(
@@ -2200,7 +2330,7 @@ fun PlayerScreen(
                             text = "Go Back",
                             icon = Icons.AutoMirrored.Filled.ArrowBack,
                             primary = request.isLive,
-                            onClick = onBack,
+                            onClick = exitPlayerCleanly,
                             modifier = Modifier
                                 .then(if (request.isLive) Modifier.focusRequester(errorBackFocusRequester) else Modifier)
                                 .testTag("player_error_back_button")
@@ -2232,10 +2362,7 @@ fun PlayerScreen(
                     isResolvingNext = isResolvingNext,
                     playPauseFocusRequester = playPauseFocusRequester,
                     seekbarFocusRequester = seekbarFocusRequester,
-                    onBack = {
-                        onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
-                        onBack()
-                    },
+                    onBack = exitPlayerCleanly,
                     onStartOver = {
                         exoPlayer.seekTo(0L)
                         currentPositionMs = 0L

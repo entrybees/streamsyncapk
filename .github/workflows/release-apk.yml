@@ -7,7 +7,11 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release tag name (e.g. v50.0). Defaults to versionName from app/build.gradle.kts if left blank.'
+        description: 'Optional version (e.g. v56.0 or 56.1). Leave blank to auto-bump from your latest GitHub Release.'
+        required: false
+        default: ''
+      release_notes:
+        description: 'Optional update notes shown in the app (separate bullet points with ";"). Leave blank for auto-generated notes.'
         required: false
         default: ''
 
@@ -32,21 +36,106 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Determine release tag
+      - name: Determine release version & tag
         id: release_tag
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_TAG: ${{ inputs.tag_name }}
         run: |
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            TAG="${GITHUB_REF_NAME}"
-          elif [[ -n "${INPUT_TAG}" ]]; then
-            TAG="${INPUT_TAG}"
-          else
-            VERSION_NAME=$(grep -E 'versionName\s*=\s*"[^"]+"' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
-            TAG="v${VERSION_NAME:-release}-${GITHUB_RUN_NUMBER}"
-          fi
-          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
-          echo "Resolved release tag: ${TAG}"
+          python3 - <<'PY'
+          import json, os, re, subprocess
+
+          def parse_segments(text):
+              m = re.search(r"(\d+(?:\.\d+)*)", text or "")
+              if not m:
+                  return None
+              parts = [int(x) for x in m.group(1).split(".")]
+              return parts if parts else None
+
+          def to_version_code(parts, fallback_code):
+              if not parts:
+                  return fallback_code
+              major = parts[0]
+              minor = parts[1] if len(parts) > 1 else 0
+              patch = parts[2] if len(parts) > 2 else 0
+              # Clamp minor/patch to 0..99 so major*10000 + minor*100 + patch stays strictly monotonic
+              minor = max(0, min(minor, 99))
+              patch = max(0, min(patch, 99))
+              code = major * 10000 + minor * 100 + patch
+              return code if code > 0 else fallback_code
+
+          with open("app/build.gradle.kts", "r", encoding="utf-8") as f:
+              gradle_text = f.read()
+
+          m_name = (
+              re.search(r'defaultVersionName\s*=\s*"([^"]+)"', gradle_text)
+              or re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text)
+          )
+          m_code = (
+              re.search(r'defaultVersionCode\s*=\s*(\d+)', gradle_text)
+              or re.search(r'versionCode\s*=\s*(\d+)', gradle_text)
+          )
+          base_name = m_name.group(1).strip() if m_name else "1.0"
+          base_code = int(m_code.group(1)) if m_code else 1
+          base_parts = parse_segments(base_name) or [base_code, 0]
+          base_major = base_parts[0]
+
+          # Inspect published GitHub Releases to find the highest existing version
+          highest_release_major = None
+          repo = os.environ.get("GITHUB_REPOSITORY", "")
+          if repo:
+              try:
+                  res = subprocess.run(
+                      ["gh", "api", f"repos/{repo}/releases?per_page=100"],
+                      capture_output=True,
+                      text=True,
+                      check=False,
+                  )
+                  if res.returncode == 0 and res.stdout.strip():
+                      releases = json.loads(res.stdout)
+                      for rel in releases:
+                          if rel.get("draft"):
+                              continue
+                          segs = parse_segments(rel.get("tag_name", ""))
+                          if segs:
+                              if highest_release_major is None or segs[0] > highest_release_major:
+                                  highest_release_major = segs[0]
+              except Exception as exc:
+                  print(f"Warning: could not query existing GitHub releases: {exc}")
+
+          ref_type = os.environ.get("GITHUB_REF_TYPE", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "").strip()
+          input_tag = os.environ.get("INPUT_TAG", "").strip()
+
+          if ref_type == "tag" and ref_name:
+              tag = ref_name
+              version_name = re.sub(r"^[vV]", "", tag).strip() or base_name
+          elif input_tag:
+              cleaned = re.sub(r"^[vV]", "", input_tag).strip()
+              if re.match(r"^\d", input_tag):
+                  tag = f"v{input_tag}"
+              else:
+                  tag = input_tag
+              version_name = cleaned or base_name
+          else:
+              if highest_release_major is not None:
+                  next_major = max(base_major, highest_release_major + 1)
+              else:
+                  next_major = base_major
+              version_name = f"{next_major}.0"
+              tag = f"v{version_name}"
+
+          segs = parse_segments(version_name) or parse_segments(tag)
+          fallback_code = max(base_code + 1, ((highest_release_major or base_major) + 1) * 10000)
+          version_code = to_version_code(segs, fallback_code)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"tag={tag}\n")
+              out.write(f"version_name={version_name}\n")
+              out.write(f"version_code={version_code}\n")
+
+          print(f"Resolved release tag: {tag} (versionName={version_name}, versionCode={version_code})")
+          PY
 
       - name: Validate signing secrets and decode keystore
         env:
@@ -109,7 +198,9 @@ jobs:
           KEYSTORE_PATH: ${{ runner.temp }}/release-keystore.jks
           STORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --no-daemon
+          APP_VERSION_CODE: ${{ steps.release_tag.outputs.version_code }}
+          APP_VERSION_NAME: ${{ steps.release_tag.outputs.version_name }}
+        run: ./gradlew :app:assembleRelease -PappVersionCode="${APP_VERSION_CODE}" -PappVersionName="${APP_VERSION_NAME}" --no-daemon
 
       - name: Prepare release APK asset
         id: apk_asset
@@ -146,17 +237,59 @@ jobs:
           RELEASE_TAG: ${{ steps.release_tag.outputs.tag }}
           APK_PATH: ${{ steps.apk_asset.outputs.apk_path }}
           APK_SHA256: ${{ steps.apk_asset.outputs.sha256 }}
+          INPUT_NOTES: ${{ inputs.release_notes }}
         run: |
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+          HAS_CUSTOM_NOTES=$(python3 - <<'PY'
+          import os, re
+
+          raw = os.environ.get("INPUT_NOTES", "").strip()
+          apk_path = os.environ["APK_PATH"]
+          apk_sha = os.environ["APK_SHA256"]
+          out_path = os.path.join(os.environ["RUNNER_TEMP"], "release-notes.md")
+
+          if not raw:
+              print("false")
+          else:
+              parts = [p.strip() for p in re.split(r"[;\r\n]+", raw) if p.strip()]
+              if len(parts) > 1:
+                  cleaned = [re.sub(r'^[-*•]\s*', '', item) for item in parts]
+                  formatted = "\n".join(f"- {item}" for item in cleaned)
+              else:
+                  formatted = parts[0]
+              checksum_block = (
+                  f"\n\n### Sideload APK Checksum\n"
+                  f"- **File:** `{apk_path}`\n"
+                  f"- **SHA-256:** `{apk_sha}`\n"
+              )
+              with open(out_path, "w", encoding="utf-8") as f:
+                  f.write(formatted + checksum_block)
+              print("true")
+          PY
+          )
+
           if gh release view "${RELEASE_TAG}" >/dev/null 2>&1; then
             gh release upload "${RELEASE_TAG}" "${APK_PATH}" --clobber
+            if [[ "${HAS_CUSTOM_NOTES}" == "true" ]]; then
+              gh release edit "${RELEASE_TAG}" --notes-file "${NOTES_FILE}"
+            else
+              EXISTING_NOTES=$(gh release view "${RELEASE_TAG}" --json body --jq '.body')
+              UPDATED_NOTES="${EXISTING_NOTES}"$'\n\n'"### Sideload APK Checksum"$'\n'"- **File:** \`${APK_PATH}\`"$'\n'"- **SHA-256:** \`${APK_SHA256}\`"
+              gh release edit "${RELEASE_TAG}" --notes "${UPDATED_NOTES}"
+            fi
           else
-            gh release create "${RELEASE_TAG}" "${APK_PATH}" \
-              --title "StreamSync ${RELEASE_TAG}" \
-              --generate-notes \
-              --latest
+            if [[ "${HAS_CUSTOM_NOTES}" == "true" ]]; then
+              gh release create "${RELEASE_TAG}" "${APK_PATH}" \
+                --title "StreamSync ${RELEASE_TAG}" \
+                --notes-file "${NOTES_FILE}" \
+                --latest
+            else
+              gh release create "${RELEASE_TAG}" "${APK_PATH}" \
+                --title "StreamSync ${RELEASE_TAG}" \
+                --generate-notes \
+                --latest
+              EXISTING_NOTES=$(gh release view "${RELEASE_TAG}" --json body --jq '.body')
+              UPDATED_NOTES="${EXISTING_NOTES}"$'\n\n'"### Sideload APK Checksum"$'\n'"- **File:** \`${APK_PATH}\`"$'\n'"- **SHA-256:** \`${APK_SHA256}\`"
+              gh release edit "${RELEASE_TAG}" --notes "${UPDATED_NOTES}"
+            fi
           fi
-
-          # Append APK checksum to release notes for verification
-          EXISTING_NOTES=$(gh release view "${RELEASE_TAG}" --json body --jq '.body')
-          UPDATED_NOTES="${EXISTING_NOTES}"$'\n\n'"### Sideload APK Checksum"$'\n'"- **File:** \`${APK_PATH}\`"$'\n'"- **SHA-256:** \`${APK_SHA256}\`"
-          gh release edit "${RELEASE_TAG}" --notes "${UPDATED_NOTES}"

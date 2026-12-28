@@ -111,4 +111,7 @@
     <string name="live_timeshift_go_live">Go Live</string>
     <string name="live_timeshift_behind_live_suffix">BEHIND LIVE</string>
     <string name="live_timeshift_paused_buffering">PAUSED  •  BUFFERING LIVE</string>
+    <string name="dolby_vision_settings_title">Dolby Vision Playback (4K DV|HDR)</string>
+    <string name="dolby_vision_settings_description">Auto plays true Dolby Vision first and cleanly switches to hardware 4K HDR10 if a TV stick drops heavy frames on hybrid DV|HDR files. Profile 5 streams always stay in Dolby Vision.</string>
+    <string name="dolby_vision_switched_hdr10_toast">Switched to 4K HDR10 for smooth playback</string>
 </resources>

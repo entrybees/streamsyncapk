@@ -17,8 +17,16 @@ android {
     applicationId = "com.aistudio.streamsync.mvdwrq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 55
-    versionName = "55.0"
+    val defaultVersionCode = 55
+    val defaultVersionName = "55.0"
+    versionCode =
+      (project.findProperty("appVersionCode") as? String)?.trim()?.toIntOrNull()
+        ?: System.getenv("APP_VERSION_CODE")?.trim()?.toIntOrNull()
+        ?: defaultVersionCode
+    versionName =
+      (project.findProperty("appVersionName") as? String)?.trim()?.takeIf { it.isNotEmpty() }
+        ?: System.getenv("APP_VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
+        ?: defaultVersionName
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

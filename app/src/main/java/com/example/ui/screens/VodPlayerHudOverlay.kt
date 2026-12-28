@@ -122,15 +122,16 @@ internal fun deriveVodTechnicalBadges(
     isDolbyVision: Boolean,
     audioChannelCount: Int,
     audioCodecLabel: String?,
-    fallbackText: String
+    fallbackText: String,
+    videoWidthPx: Int = 0
 ): VodTechnicalBadges {
     val upper = fallbackText.uppercase()
 
     val resolutionBadge = when {
-        videoHeightPx >= 2000 -> "4K"
-        videoHeightPx >= 1000 -> "HD"
-        videoHeightPx >= 700 -> "HD"
-        videoHeightPx > 0 -> "SD"
+        videoWidthPx >= 3600 || videoHeightPx >= 2000 -> "4K"
+        videoWidthPx >= 1800 || videoHeightPx >= 1000 -> "HD"
+        videoWidthPx >= 1200 || videoHeightPx >= 700 -> "HD"
+        videoWidthPx > 0 || videoHeightPx > 0 -> "SD"
         upper.contains("2160P") || upper.contains("4K") || upper.contains("UHD") -> "4K"
         upper.contains("1080P") || upper.contains("720P") || upper.contains("HD") -> "HD"
         else -> null

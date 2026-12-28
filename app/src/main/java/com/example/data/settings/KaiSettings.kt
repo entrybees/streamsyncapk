@@ -40,6 +40,12 @@ enum class PlayerAspectMode(val label: String) {
     FILL("Stretch")
 }
 
+enum class DolbyVisionMode(val label: String, val shortLabel: String) {
+    AUTO("Auto (Smart Fallback)", "Auto"),
+    ALWAYS_DV("Always Dolby Vision", "Always DV"),
+    PREFER_HDR10("Prefer HDR10 (Compat)", "Prefer HDR10")
+}
+
 enum class SubtitleColorPreset(val label: String, val argb: Int, val previewColor: Color) {
     WHITE("White", android.graphics.Color.WHITE, Color.White),
     YELLOW("Yellow", android.graphics.Color.rgb(255, 224, 102), Color(0xFFFFE066)),
@@ -105,6 +111,7 @@ data class KaiSettings(
     val preferHighestQualityBadge: Boolean = true,
     val hudAutoHideSeconds: Int = 5,
     val liveTimeshiftMinutes: Int = 10, // 0 = Off; 5, 10, 20 = Fullscreen Live TV pause & rewind buffer
+    val dolbyVisionMode: DolbyVisionMode = DolbyVisionMode.AUTO,
 
     // Smart Audio & Subtitles
     val preferredAudioLanguage: String = "en",
@@ -146,6 +153,9 @@ class KaiSettingsStore(context: Context) {
         val subBg = prefs.getString(KEY_SUB_BG, null)
             ?.let { name -> SubtitleBgStyle.entries.firstOrNull { it.name == name } }
             ?: SubtitleBgStyle.NONE_SHADOW
+        val dvMode = prefs.getString(KEY_DOLBY_VISION_MODE, null)
+            ?.let { name -> DolbyVisionMode.entries.firstOrNull { it.name == name } }
+            ?: DolbyVisionMode.AUTO
 
         return KaiSettings(
             themeMode = theme,
@@ -178,6 +188,7 @@ class KaiSettingsStore(context: Context) {
                     else -> 20
                 }
             },
+            dolbyVisionMode = dvMode,
             preferredAudioLanguage = prefs.getString(KEY_AUDIO_LANG, "en") ?: "en",
             preferredSubtitleLanguage = prefs.getString(KEY_SUB_LANG, "en") ?: "en",
             subtitlesEnabledByDefault = prefs.getBoolean(KEY_SUBS_DEFAULT, false),
@@ -222,6 +233,7 @@ class KaiSettingsStore(context: Context) {
             .putBoolean(KEY_SORT_HIGHEST_QUALITY, s.preferHighestQualityBadge)
             .putInt(KEY_HUD_HIDE_SEC, s.hudAutoHideSeconds)
             .putInt(KEY_LIVE_TIMESHIFT_MINUTES, s.liveTimeshiftMinutes)
+            .putString(KEY_DOLBY_VISION_MODE, s.dolbyVisionMode.name)
             .putString(KEY_AUDIO_LANG, s.preferredAudioLanguage)
             .putString(KEY_SUB_LANG, s.preferredSubtitleLanguage)
             .putBoolean(KEY_SUBS_DEFAULT, s.subtitlesEnabledByDefault)
@@ -254,6 +266,7 @@ class KaiSettingsStore(context: Context) {
         private const val KEY_SORT_HIGHEST_QUALITY = "kai_sort_highest_quality"
         private const val KEY_HUD_HIDE_SEC = "kai_hud_hide_sec"
         private const val KEY_LIVE_TIMESHIFT_MINUTES = "kai_live_timeshift_minutes"
+        private const val KEY_DOLBY_VISION_MODE = "kai_dolby_vision_mode"
         private const val KEY_AUDIO_LANG = "kai_audio_lang"
         private const val KEY_SUB_LANG = "kai_sub_lang"
         private const val KEY_SUBS_DEFAULT = "kai_subs_default"
