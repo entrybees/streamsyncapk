@@ -18,7 +18,7 @@ internal class MpegTsTimeshiftSegmenter(
     private val outputDir: File,
     private val firstSegmentTargetMs: Long = 1_200L,
     private val normalSegmentTargetMs: Long = 2_400L,
-    private val maxSegmentDurationMs: Long = 4_000L,
+    private val maxSegmentDurationMs: Long = 5_000L,
     private val nowMsProvider: () -> Long = { System.currentTimeMillis() },
     private val onSegmentReady: (SegmentMeta) -> Unit
 ) {
@@ -27,12 +27,14 @@ internal class MpegTsTimeshiftSegmenter(
         val fileName: String,
         val file: File,
         val durationMs: Long,
-        val sizeBytes: Long
+        val sizeBytes: Long,
+        val hasDiscontinuityBefore: Boolean = false
     )
 
     private val syncBuffer = ByteArray(TS_PACKET_SIZE * 4)
     private var syncLen = 0
     private var synced = false
+    private var hasEverSynced = false
 
     private var cachedPatPacket: ByteArray? = null
     private var pmtPid: Int = -1
@@ -42,11 +44,14 @@ internal class MpegTsTimeshiftSegmenter(
     private var currentFile: File? = null
     private var currentOut: FileOutputStream? = null
     private var currentBytes = 0L
+    private var currentSegmentHasDiscontinuity = false
+    private var pendingDiscontinuityOnNextSegment = false
     private var segmentStartWallMs = 0L
     private var segmentStartPcr90k: Long? = null
     private var segmentLastPcr90k: Long? = null
     private var segmentStartPts90k: Long? = null
     private var segmentLastPts90k: Long? = null
+    private var lastObservedPcr90k: Long? = null
     private var packetScratch = ByteArray(TS_PACKET_SIZE)
 
     fun feed(data: ByteArray, length: Int = data.size) {
@@ -61,7 +66,11 @@ internal class MpegTsTimeshiftSegmenter(
 
                 val syncOffset = findTsSyncOffset(syncBuffer, syncLen)
                 if (syncOffset >= 0) {
+                    if (hasEverSynced && (nextSequence > 0L || currentBytes >= MIN_SEGMENT_BYTES)) {
+                        pendingDiscontinuityOnNextSegment = true
+                    }
                     synced = true
+                    hasEverSynced = true
                     val remaining = syncLen - syncOffset
                     if (syncOffset > 0 && remaining > 0) {
                         System.arraycopy(syncBuffer, syncOffset, syncBuffer, 0, remaining)
@@ -180,16 +189,30 @@ internal class MpegTsTimeshiftSegmenter(
             cachedPmtPacket = buf.copyOfRange(offset, offset + TS_PACKET_SIZE)
         }
 
-        // Parse PTS from PES header if present (fallback clock when PCR is sparse)
+        // Parse PTS and inspect video PES start for H.264/HEVC keyframe NALs when RAI flag is absent
         var pts90k: Long? = null
+        var isVideoKeyframe = randomAccess
         if (hasPayload && payloadUnitStart && pid != 0 && pid != pmtPid &&
             payloadOffset + 14 <= offset + TS_PACKET_SIZE
         ) {
             pts90k = parsePesPts90k(buf, payloadOffset)
+            if (!isVideoKeyframe) {
+                isVideoKeyframe = detectVideoKeyframeBoundary(buf, payloadOffset, offset + TS_PACKET_SIZE)
+            }
         }
 
-        // Check if we should rotate to a new segment BEFORE writing this boundary packet
-        if (currentOut != null && shouldCutSegment(pid, randomAccess, payloadUnitStart)) {
+        // Detect sudden PCR clock jumps (commercial splices / encoder resets) so ExoPlayer gets an
+        // explicit HLS #EXT-X-DISCONTINUITY instead of stalling on mismatched timestamps.
+        val prevPcr = lastObservedPcr90k
+        val hasPcrDiscontinuity = pcr90k != null && prevPcr != null && isClockDiscontinuity(prevPcr, pcr90k)
+        if (hasPcrDiscontinuity) {
+            if (currentOut != null && currentBytes >= MIN_SEGMENT_BYTES) {
+                finalizeCurrentSegment()
+            }
+            if (nextSequence > 0L) {
+                pendingDiscontinuityOnNextSegment = true
+            }
+        } else if (currentOut != null && shouldCutSegment(pid, isVideoKeyframe, payloadUnitStart)) {
             finalizeCurrentSegment()
         }
 
@@ -202,6 +225,7 @@ internal class MpegTsTimeshiftSegmenter(
         if (pcr90k != null) {
             if (segmentStartPcr90k == null) segmentStartPcr90k = pcr90k
             segmentLastPcr90k = pcr90k
+            lastObservedPcr90k = pcr90k
         }
         if (pts90k != null) {
             if (segmentStartPts90k == null) segmentStartPts90k = pts90k
@@ -212,13 +236,16 @@ internal class MpegTsTimeshiftSegmenter(
         currentBytes += TS_PACKET_SIZE
     }
 
-    private fun shouldCutSegment(pid: Int, randomAccess: Boolean, payloadUnitStart: Boolean): Boolean {
+    private fun shouldCutSegment(pid: Int, isKeyframeBoundary: Boolean, payloadUnitStart: Boolean): Boolean {
         if (currentBytes < MIN_SEGMENT_BYTES) return false
         val targetMs = if (nextSequence == 0L) firstSegmentTargetMs else normalSegmentTargetMs
         val elapsedMs = estimateCurrentSegmentDurationMs()
         if (elapsedMs < targetMs) return false
-        // Prefer cutting right before a PAT, random-access keyframe, or PES unit start
-        val isCleanBoundary = randomAccess || pid == 0 || (payloadUnitStart && elapsedMs >= targetMs + 400L)
+        // Strongly prefer cutting on a real video keyframe or PAT; only fall back to generic PES
+        // start if a channel has long GOPs without explicit keyframe markers.
+        val isCleanBoundary = isKeyframeBoundary ||
+            pid == 0 ||
+            (payloadUnitStart && elapsedMs >= targetMs + 1_200L)
         return isCleanBoundary || elapsedMs >= maxSegmentDurationMs
     }
 
@@ -243,6 +270,8 @@ internal class MpegTsTimeshiftSegmenter(
         currentFile = tempFile
         currentOut = out
         currentBytes = 0L
+        currentSegmentHasDiscontinuity = pendingDiscontinuityOnNextSegment && seq > 0L
+        pendingDiscontinuityOnNextSegment = false
         segmentStartWallMs = nowMsProvider()
         segmentStartPcr90k = null
         segmentLastPcr90k = null
@@ -270,12 +299,14 @@ internal class MpegTsTimeshiftSegmenter(
         val seq = nextSequence
         val durationMs = estimateCurrentSegmentDurationMs().coerceIn(500L, 12_000L)
         val sizeBytes = currentBytes
+        val hadDiscontinuity = currentSegmentHasDiscontinuity
 
         runCatching { out.flush() }
         runCatching { out.close() }
         currentOut = null
         currentFile = null
         currentBytes = 0L
+        currentSegmentHasDiscontinuity = false
 
         val finalName = "seg_$seq.ts"
         val finalFile = File(outputDir, finalName)
@@ -288,7 +319,8 @@ internal class MpegTsTimeshiftSegmenter(
                 fileName = published.name,
                 file = published,
                 durationMs = durationMs,
-                sizeBytes = sizeBytes
+                sizeBytes = sizeBytes,
+                hasDiscontinuityBefore = hadDiscontinuity
             )
         )
     }
@@ -390,6 +422,71 @@ internal class MpegTsTimeshiftSegmenter(
             }
             if (diff > 90_000L * 30L) return null // Guard against clock discontinuity / channel splice
             return diff / 90L
+        }
+
+        /**
+         * Returns true when consecutive monotonic 90 kHz PCR timestamps indicate a genuine stream
+         * splice or clock reset (jumping forward > 4s or backward > 500ms after accounting for
+         * normal 33-bit PCR wraparound).
+         */
+        fun isClockDiscontinuity(prev90k: Long, curr90k: Long): Boolean {
+            val forwardDiff = if (curr90k >= prev90k) {
+                curr90k - prev90k
+            } else {
+                (CLOCK_90K_MODULO - prev90k) + curr90k
+            }
+            // Normal forward progression (0..4s) or tiny backward jitter (<= 500ms) is continuous
+            val maxNormalForward = 90_000L * 4L
+            val maxNormalBackward = 90_000L / 2L
+            if (forwardDiff <= maxNormalForward) return false
+            if (forwardDiff >= CLOCK_90K_MODULO - maxNormalBackward) return false
+            return true
+        }
+
+        /**
+         * Lightweight scan of a video PES start packet (`00 00 01 E0..EF`) for H.264 IDR/SPS or
+         * H.265/HEVC IRAP/VPS NAL start codes so segments still align cleanly on keyframes even
+         * when an IPTV encoder omits the MPEG-TS `random_access_indicator` flag.
+         */
+        fun detectVideoKeyframeBoundary(buf: ByteArray, pesOffset: Int, packetEnd: Int): Boolean {
+            if (pesOffset + 9 >= packetEnd) return false
+            if (buf[pesOffset].toInt() != 0 || buf[pesOffset + 1].toInt() != 0 || buf[pesOffset + 2].toInt() != 1) {
+                return false
+            }
+            val streamId = buf[pesOffset + 3].toInt() and 0xFF
+            if (streamId !in 0xE0..0xEF) return false
+            val pesHeaderDataLen = buf[pesOffset + 8].toInt() and 0xFF
+            val esStart = pesOffset + 9 + pesHeaderDataLen
+            if (esStart + 4 >= packetEnd) return false
+
+            var i = esStart
+            while (i + 3 < packetEnd) {
+                if (buf[i].toInt() == 0 && buf[i + 1].toInt() == 0) {
+                    val nalOffset = when {
+                        buf[i + 2].toInt() == 1 -> i + 3
+                        i + 4 < packetEnd && buf[i + 2].toInt() == 0 && buf[i + 3].toInt() == 1 -> i + 4
+                        else -> -1
+                    }
+                    if (nalOffset in (esStart + 3) until packetEnd) {
+                        val nalHeader = buf[nalOffset].toInt() and 0xFF
+                        val avcNalType = nalHeader and 0x1F
+                        // H.264 IDR slice (5) or SPS (7)
+                        if (avcNalType == 5 || avcNalType == 7) return true
+                        // H.265/HEVC IRAP (BLA/IDR/CRA = 16..21) or VPS/SPS (32..33) when forbidden_zero_bit == 0
+                        if ((nalHeader and 0x80) == 0 && nalOffset + 1 < packetEnd) {
+                            val hevcNalType = (nalHeader ushr 1) and 0x3F
+                            val layerIdLow = buf[nalOffset + 1].toInt() and 0x07
+                            if (layerIdLow > 0 && (hevcNalType in 19..21 || hevcNalType == 32 || hevcNalType == 33)) {
+                                return true
+                            }
+                        }
+                        i = nalOffset + 1
+                        continue
+                    }
+                }
+                i++
+            }
+            return false
         }
     }
 }

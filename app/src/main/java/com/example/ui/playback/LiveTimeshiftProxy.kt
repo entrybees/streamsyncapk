@@ -44,7 +44,8 @@ data class TimeshiftSnapshot(
     val maxDurationMs: Long,
     val maxBytes: Long,
     val segmentCount: Int,
-    val mediaSequence: Long
+    val mediaSequence: Long,
+    val lastSegmentAddedAtMs: Long = 0L
 )
 
 /**
@@ -84,6 +85,9 @@ internal class LiveTimeshiftProxy(
     private var totalDurationMs: Long = 0L
     private var totalBytes: Long = 0L
     private var mediaSequence: Long = 0L
+    private var discontinuitySequence: Long = 0L
+    private var maxObservedTargetDurationSec: Int = 6
+    private var lastSegmentAddedAtMs: Long = 0L
 
     @Volatile
     private var serverSocket: ServerSocket? = null
@@ -162,20 +166,26 @@ internal class LiveTimeshiftProxy(
             maxDurationMs = maxDurationMs,
             maxBytes = effectiveMaxBytes,
             segmentCount = segments.size,
-            mediaSequence = mediaSequence
+            mediaSequence = mediaSequence,
+            lastSegmentAddedAtMs = lastSegmentAddedAtMs
         )
     }
 
     internal fun renderPlaylist(): String = synchronized(segmentsLock) {
-        val maxSegSec = segments.maxOfOrNull { ceil(it.durationMs / 1_000.0).toInt() }
-            ?.coerceAtLeast(2) ?: 3
+        val targetDurSec = maxObservedTargetDurationSec.coerceIn(4, 15)
         buildString {
             append("#EXTM3U\n")
             append("#EXT-X-VERSION:3\n")
             append("#EXT-X-ALLOW-CACHE:YES\n")
-            append("#EXT-X-TARGETDURATION:").append(maxSegSec).append('\n')
+            append("#EXT-X-TARGETDURATION:").append(targetDurSec).append('\n')
             append("#EXT-X-MEDIA-SEQUENCE:").append(mediaSequence).append('\n')
+            if (discontinuitySequence > 0L || segments.any { it.hasDiscontinuityBefore }) {
+                append("#EXT-X-DISCONTINUITY-SEQUENCE:").append(discontinuitySequence).append('\n')
+            }
             for (seg in segments) {
+                if (seg.hasDiscontinuityBefore) {
+                    append("#EXT-X-DISCONTINUITY\n")
+                }
                 val sec = String.format(Locale.US, "%.3f", seg.durationMs / 1_000.0)
                 append("#EXTINF:").append(sec).append(",\n")
                 append(seg.fileName).append('\n')
@@ -192,10 +202,18 @@ internal class LiveTimeshiftProxy(
             segments.addLast(meta)
             totalDurationMs += meta.durationMs
             totalBytes += meta.sizeBytes
+            lastSegmentAddedAtMs = System.currentTimeMillis()
+            val segTargetSec = ceil(meta.durationMs / 1_000.0).toInt().coerceIn(2, 15)
+            if (segTargetSec > maxObservedTargetDurationSec) {
+                maxObservedTargetDurationSec = segTargetSec
+            }
 
             // Enforce both duration and byte caps while keeping at least 3 recent segments
             while (segments.size > 3 && (totalDurationMs > maxDurationMs || totalBytes > effectiveMaxBytes)) {
                 val evicted = segments.removeFirst()
+                if (evicted.hasDiscontinuityBefore) {
+                    discontinuitySequence++
+                }
                 totalDurationMs = (totalDurationMs - evicted.durationMs).coerceAtLeast(0L)
                 totalBytes = (totalBytes - evicted.sizeBytes).coerceAtLeast(0L)
                 mediaSequence = segments.firstOrNull()?.sequence ?: (evicted.sequence + 1L)
@@ -358,6 +376,7 @@ internal class LiveTimeshiftProxy(
         val seenUrls = LinkedHashSet<String>()
         var nextSeq = 0L
         var consecutiveErrors = 0
+        var nextSegmentNeedsDiscontinuity = false
 
         while (running.get()) {
             val parsed = parseMediaHlsPlaylist(mediaPlaylistUrl, currentText)
@@ -389,6 +408,8 @@ internal class LiveTimeshiftProxy(
                 val targetFile = File(sessionDir, fileName)
                 val downloadedBytes = downloadToFile(seg.url, targetFile)
                 if (downloadedBytes > 0L) {
+                    val markDiscontinuity = seq > 0L && (seg.hasDiscontinuityBefore || nextSegmentNeedsDiscontinuity)
+                    nextSegmentNeedsDiscontinuity = false
                     nextSeq++
                     addSegmentAndEvict(
                         MpegTsTimeshiftSegmenter.SegmentMeta(
@@ -396,11 +417,15 @@ internal class LiveTimeshiftProxy(
                             fileName = fileName,
                             file = targetFile,
                             durationMs = seg.durationMs.coerceIn(500L, 15_000L),
-                            sizeBytes = downloadedBytes
+                            sizeBytes = downloadedBytes,
+                            hasDiscontinuityBefore = markDiscontinuity
                         ),
                         localPlaylistUrl
                     )
                 } else {
+                    if (nextSeq > 0L) {
+                        nextSegmentNeedsDiscontinuity = true
+                    }
                     runCatching { targetFile.delete() }
                 }
             }
@@ -572,7 +597,11 @@ internal class LiveTimeshiftProxy(
         out.flush()
     }
 
-    internal data class ParsedHlsSegment(val url: String, val durationMs: Long)
+    internal data class ParsedHlsSegment(
+        val url: String,
+        val durationMs: Long,
+        val hasDiscontinuityBefore: Boolean = false
+    )
     internal data class ParsedHlsPlaylist(val targetDurationMs: Long, val segments: List<ParsedHlsSegment>)
 
     companion object {
@@ -647,11 +676,15 @@ internal class LiveTimeshiftProxy(
             val lines = playlistText.lines().map { it.trim() }
             var targetDurationSec = 4L
             var pendingDurationMs: Long? = null
+            var pendingDiscontinuity = false
             val segments = mutableListOf<ParsedHlsSegment>()
             for (line in lines) {
                 when {
                     line.startsWith("#EXT-X-TARGETDURATION:") -> {
                         targetDurationSec = line.substringAfter(':').trim().toLongOrNull()?.coerceIn(1L, 30L) ?: 4L
+                    }
+                    line == "#EXT-X-DISCONTINUITY" -> {
+                        pendingDiscontinuity = true
                     }
                     line.startsWith("#EXTINF:") -> {
                         val raw = line.substringAfter(':').substringBefore(',').trim()
@@ -661,9 +694,16 @@ internal class LiveTimeshiftProxy(
                     pendingDurationMs != null && line.isNotBlank() && !line.startsWith("#") -> {
                         val resolved = resolveRelativeUrl(baseUrl, line)
                         if (resolved != null) {
-                            segments.add(ParsedHlsSegment(resolved, pendingDurationMs))
+                            segments.add(
+                                ParsedHlsSegment(
+                                    url = resolved,
+                                    durationMs = pendingDurationMs,
+                                    hasDiscontinuityBefore = pendingDiscontinuity
+                                )
+                            )
                         }
                         pendingDurationMs = null
+                        pendingDiscontinuity = false
                     }
                 }
             }

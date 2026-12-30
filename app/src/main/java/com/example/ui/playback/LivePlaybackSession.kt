@@ -77,6 +77,7 @@ class LivePlaybackSession(
     private var timeshiftStatusNote: String? = null
     private var tuneGeneration: Long = 0L
     private val timelineWindow = Timeline.Window()
+    private val timeshiftStallWatchdog = TimeshiftStallWatchdog()
 
     init {
         // Clear any orphaned timeshift folders from a previous unexpected app kill
@@ -430,6 +431,26 @@ class LivePlaybackSession(
         val isPaused = !exo.playWhenReady || (!exo.isPlaying && exo.playbackState == Player.STATE_READY)
         val isBehindLive = snap.isActive && (rawBehindMs >= BEHIND_LIVE_THRESHOLD_MS || (isPaused && rawBehindMs >= 2_500L))
 
+        // Self-healing stall guard: if ExoPlayer is stuck spinning in STATE_BUFFERING despite
+        // having >= 4.5s of healthy recorded segments ahead in the local timeshift buffer,
+        // gently nudge forward ~2.5s to flush the decoder clock past any glitched IPTV splice.
+        val nowMs = System.currentTimeMillis()
+        val upstreamHealthy = snap.lastSegmentAddedAtMs <= 0L || (nowMs - snap.lastSegmentAddedAtMs) <= 15_000L
+        val recoveryTargetMs = timeshiftStallWatchdog.evaluate(
+            nowMs = nowMs,
+            isTimeshiftActive = snap.isActive,
+            playWhenReady = exo.playWhenReady,
+            isPlaying = exo.isPlaying,
+            isBuffering = exo.playbackState == Player.STATE_BUFFERING,
+            currentPositionMs = currentPosMs,
+            playableWindowMs = effectiveBufferedMs,
+            upstreamHealthy = upstreamHealthy
+        )
+        if (recoveryTargetMs != null) {
+            exo.seekTo(recoveryTargetMs)
+            exo.play()
+        }
+
         _timeshiftState.value = LiveTimeshiftUiState(
             enabled = true,
             isActive = snap.isActive,
@@ -463,6 +484,7 @@ class LivePlaybackSession(
         } else {
             exo.seekTo(desiredMs)
         }
+        timeshiftStallWatchdog.reset()
         refreshTimeshiftState()
         return true
     }
@@ -485,6 +507,7 @@ class LivePlaybackSession(
         val liveEdgeTargetMs = (windowDurationMs - LIVE_EDGE_MARGIN_MS).coerceAtLeast(0L)
         val targetMs = (liveEdgeTargetMs * clamped).toLong().coerceIn(0L, liveEdgeTargetMs)
         exo.seekTo(targetMs)
+        timeshiftStallWatchdog.reset()
         refreshTimeshiftState()
         return true
     }
@@ -505,6 +528,7 @@ class LivePlaybackSession(
             }
             exo.playWhenReady = true
             exo.play()
+            timeshiftStallWatchdog.reset()
             refreshTimeshiftState()
             return true
         }
@@ -639,6 +663,7 @@ class LivePlaybackSession(
     }
 
     private fun stopTimeshiftProxy(resetNote: Boolean) {
+        timeshiftStallWatchdog.reset()
         timeshiftStartJob?.cancel()
         timeshiftStartJob = null
         val oldProxy = timeshiftProxy
@@ -655,12 +680,15 @@ class LivePlaybackSession(
     }
 
     private fun playLocalTimeshiftPlaylist(exo: ExoPlayer, localPlaylistUrl: String, title: String) {
+        timeshiftStallWatchdog.reset()
         // Lock min/max live playback speed to 1.0f so ExoPlayer never speeds up audio/video
         // trying to catch up to live while the user is intentionally watching behind live!
+        // Keep a 3.5s live-edge target (slightly larger than our ~2.4s segments) so normal
+        // upstream jitter never starves the live edge.
         val liveConfig = MediaItem.LiveConfiguration.Builder()
-            .setTargetOffsetMs(2_000L)
-            .setMinOffsetMs(1_000L)
-            .setMaxOffsetMs(5_000L)
+            .setTargetOffsetMs(3_500L)
+            .setMinOffsetMs(2_000L)
+            .setMaxOffsetMs(8_000L)
             .setMinPlaybackSpeed(1.0f)
             .setMaxPlaybackSpeed(1.0f)
             .build()
@@ -700,6 +728,94 @@ class LivePlaybackSession(
 
     companion object {
         private const val BEHIND_LIVE_THRESHOLD_MS = 6_000L
-        private const val LIVE_EDGE_MARGIN_MS = 2_000L
+        private const val LIVE_EDGE_MARGIN_MS = 2_500L
+    }
+}
+
+/**
+ * Pure, testable stall watchdog for local Live TV Timeshift playback.
+ *
+ * Detects the specific "stuck spinner despite healthy rolling buffer" condition (e.g., an IPTV
+ * stream splice or corrupt frame where ExoPlayer sits in `STATE_BUFFERING` at the same timestamp
+ * while fresh segments continue filling the local buffer ahead) and returns a gentle forward seek
+ * target (+2.5s) to flush the decoder clock cleanly.
+ *
+ * Never fires while playing normally, while paused by the user, or when the network/buffer ahead
+ * is genuinely empty.
+ */
+internal class TimeshiftStallWatchdog(
+    private val stallThresholdMs: Long = 4_500L,
+    private val minBufferedAheadMs: Long = 4_500L,
+    private val nudgeForwardMs: Long = 2_500L,
+    private val liveEdgeMarginMs: Long = 2_500L,
+    private val cooldownMs: Long = 12_000L,
+    private val maxConsecutiveNudges: Int = 3
+) {
+    private var stallStartedAtMs: Long = -1L
+    private var stalledPositionMs: Long = -1L
+    private var lastNudgeAtMs: Long = 0L
+    private var consecutiveNudgesWithoutProgress: Int = 0
+    private var lastHealthyPositionMs: Long = -1L
+
+    fun reset() {
+        stallStartedAtMs = -1L
+        stalledPositionMs = -1L
+        lastNudgeAtMs = 0L
+        consecutiveNudgesWithoutProgress = 0
+        lastHealthyPositionMs = -1L
+    }
+
+    fun evaluate(
+        nowMs: Long,
+        isTimeshiftActive: Boolean,
+        playWhenReady: Boolean,
+        isPlaying: Boolean,
+        isBuffering: Boolean,
+        currentPositionMs: Long,
+        playableWindowMs: Long,
+        upstreamHealthy: Boolean
+    ): Long? {
+        if (!isTimeshiftActive || !playWhenReady) {
+            stallStartedAtMs = -1L
+            stalledPositionMs = -1L
+            return null
+        }
+
+        if (isPlaying && !isBuffering) {
+            if (lastHealthyPositionMs < 0L || kotlin.math.abs(currentPositionMs - lastHealthyPositionMs) > 500L) {
+                consecutiveNudgesWithoutProgress = 0
+            }
+            lastHealthyPositionMs = currentPositionMs
+            stallStartedAtMs = -1L
+            stalledPositionMs = -1L
+            return null
+        }
+
+        val bufferedAheadMs = (playableWindowMs - currentPositionMs).coerceAtLeast(0L)
+        if (!isBuffering || !upstreamHealthy || bufferedAheadMs < minBufferedAheadMs) {
+            stallStartedAtMs = -1L
+            stalledPositionMs = -1L
+            return null
+        }
+
+        if (stallStartedAtMs < 0L || kotlin.math.abs(currentPositionMs - stalledPositionMs) > 250L) {
+            stallStartedAtMs = nowMs
+            stalledPositionMs = currentPositionMs
+            return null
+        }
+
+        if (nowMs - stallStartedAtMs < stallThresholdMs) return null
+        if (lastNudgeAtMs > 0L && nowMs - lastNudgeAtMs < cooldownMs) return null
+        if (consecutiveNudgesWithoutProgress >= maxConsecutiveNudges) return null
+
+        val liveEdgeTargetMs = (playableWindowMs - liveEdgeMarginMs).coerceAtLeast(0L)
+        val targetMs = (currentPositionMs + nudgeForwardMs).coerceAtMost(liveEdgeTargetMs)
+        if (targetMs <= currentPositionMs + 500L) return null
+
+        lastNudgeAtMs = nowMs
+        consecutiveNudgesWithoutProgress++
+        stallStartedAtMs = -1L
+        stalledPositionMs = -1L
+        return targetMs
     }
 }
